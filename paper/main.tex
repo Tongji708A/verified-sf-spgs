@@ -1,0 +1,213 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{mathtools}
+\usepackage{amsthm}
+\usepackage{newtxtext}
+\usepackage[vvarbb]{newtxmath}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usetikzlibrary{positioning}
+\usetikzlibrary{calc}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\renewcommand{\dbltopfraction}{0.88}
+\renewcommand{\topfraction}{0.88}
+\renewcommand{\textfraction}{0.10}
+
+\definecolor{figBlue}{HTML}{0055B3}
+\definecolor{figAmber}{HTML}{B82514}
+\definecolor{figTeal}{HTML}{006B38}
+\definecolor{figNavy}{HTML}{003366}
+\definecolor{fillBlue}{HTML}{D9EAF9}
+\definecolor{fillAmber}{HTML}{FADBD2}
+\definecolor{fillTeal}{HTML}{D4EFE0}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{proposition}{Proposition}
+
+\newcommand{\SPGS}{\texorpdfstring{\textsf{SPGS}}{SPGS}}
+\newcommand{\KAGAT}{\texorpdfstring{\textsf{k-AGAT}}{k-AGAT}}
+\newcommand{\SFSPGS}{\texorpdfstring{\textsf{SF-SPGS}}{SF-SPGS}}
+\newcommand{\SFKAGAT}{\texorpdfstring{\textsf{SF-kAGAT}}{SF-kAGAT}}
+
+\begin{document}
+
+\title{[Preliminary Work] Bidirectional Layer Framing, Manager-Corruption Collapse and Pairing-Free Repair of Sponsored Group Signatures}
+
+\author{Hao~Xu,~\IEEEmembership{Member,~IEEE}%
+\thanks{\textbf{Preliminary Working Draft (December 2026, not yet peer-reviewed).} H.~Xu is with the College of Electronic and Information Engineering, Tongji University, Shanghai, China (electronic mail \texttt{hxu@tongji.edu.cn}). \textbf{Disclaimer and Rights Statement.} This preliminary manuscript reports independent non-commercial academic research provided strictly ``AS IS'' without warranty of any kind. All external schemes analyzed in this preliminary manuscript remain the exclusive intellectual property and credit of their respective original authors. Companion preliminary verification artifacts are archived at \url{https://github.com/Tongji708A/verified-sf-spgs}.}}
+
+\maketitle
+
+\begin{abstract}
+Sponsored group signatures (\SPGS{}) let building hosts (Layer~1, $Sp$) delegate anonymous passes to visitors (Layer~2, $Sm$). Avizheh, Safavi-Naini and Sun recently proposed \SPGS{}, a \texttt{BBS04} instantiation, $k$-times guest tokens (\KAGAT{}) and the \texttt{GuestOnBoarding} prototype. They claim two-layer traceability under corrupt issuance manager ($\mathsf{CorrM}$) and host anonymity against semi-honest door verifiers. We refute all four claims over $256$-bit \texttt{secp256k1}. First, Algorithm~2 reuses unadorned $\mathcal{GS}.\mathsf{Sign}(gsk_i, Pk_{Sm})$ as the guest certificate without domain separation. One Layer-1 signing query on $m^\star = Pk^\star$ frames an honest zero-sponsorship host for arbitrary guest signatures ($1000/1000$). Conversely, every public Layer-2 signature exposes a valid Layer-1 signature with zero Layer-1 queries ($1000/1000$). Second, \texttt{BBS04} gives the issuance manager master trapdoor $\gamma$ and all host keys in \texttt{setup\_phase.py}. Calling $\mathsf{CorrM}()$ frames any honest host ($1000/1000$) and mints untraceable phantom tokens with $\mathsf{Open}=\perp$ ($1000/1000$). Third, Appendix~F never binds $Pk_{Sm}$ to $\sigma$. It permits cross-guest policy grafting with $\mathsf{Open}^{Sm}\ne\mathsf{Open}^{Sp}$ ($1000/1000$) and $1$-token quota exhaustion ($1000/1000$). Meanwhile, \texttt{GuestOnBoarding} omits message hashing and quota checks ($1000/1000$). Fourth, zero-randomness commitments ($r=0$) and trace encryption under verifier key $\mathsf{Pub}_V$ expose hosts ($1000/1000$). We construct pairing-free \SFSPGS{} and \SFKAGAT{} with $451\times$ smaller manager secrets ($32\,\mathrm{B}$), $0.28\,\mathrm{ms}$ shows and $28$ Lean~4.31.0 theorems.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Anonymous credentials, cryptanalysis, formal verification, group signatures, linkable ring signatures, smart-building access control.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+\begin{figure*}[!t]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw=figNavy, rounded corners=3pt, thick, align=center, minimum height=0.96cm, inner sep=4.2pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[font=\footnotesize\bfseries, text=figAmber] at (-4.68, 2.50) {(a) Four Structural \& Prototype Collapses in \SPGS{} / \KAGAT{}};
+
+\node[box, fill=fillAmber, text width=4.38cm] (fspec) at (-6.95, 1.36) {Unseparated $\mathcal{GS}.\mathsf{Sign}(gsk_i, Pk_{Sm})$\\IM Holds $\gamma$ \& $gsk[1..N]$ Under $\mathsf{CorrM}()$};
+\node[box, fill=fillAmber, text width=4.38cm] (fpat) at (-2.05, 1.36) {Unbound $\sigma$ in \KAGAT{} \& Zero-Msg ZKP\\$r{=}0$ Commit \& ElGamal Under $\mathsf{Pub}_V$};
+
+\node[box, fill=fillAmber, text width=4.38cm] (fbrkl) at (-6.95, -0.72) {$1000/1000$ $Sp{\to}Sm$ Zero-Sponsor Framing\\$1000/1000$ $Sm{\to}Sp$ Zero-Query Escalation\\$1000/1000$ $\mathsf{CorrM}()$ Framing \& Phantom Mint};
+\node[box, fill=fillAmber, text width=4.38cm] (fbrkr) at (-2.05, -0.72) {$1000/1000$ Policy Grafting ($\mathsf{Open}^{Sm}{\ne}\mathsf{Open}^{Sp}$)\\$1000/1000$ $1$-Token Quota DoS \& $>k$ Bypass\\$1000/1000$ Semi-Honest Verifier De-Anon};
+
+\draw[arr, figAmber] (fspec.south) -- node[midway, left=2pt, font=\scriptsize] {ATK-1, 2} (fbrkl.north);
+\draw[arr, figAmber] (fpat.south) -- node[midway, right=2pt, font=\scriptsize] {ATK-3, 4} (fbrkr.north);
+
+\node[font=\footnotesize\bfseries, text=figBlue] at (5.15, 2.50) {(b) Pairing-Free Domain-Separated Repair in \SFSPGS{} / \SFKAGAT{}};
+
+\node[box, fill=fillBlue, text width=4.38cm] (pblind) at (2.60, 1.36) {Disjoint Prefixes $\texttt{0x01}\ne\texttt{0x02}\ne\texttt{0x03}$\\Keyless Append-Only Host Registry ($0$ $\gamma$)};
+\node[box, fill=fillBlue, text width=4.38cm] (pmask) at (7.50, 1.36) {$4$-Relation AOS Ring + TA Escrow $\mathsf{Pub}_{TA}$\\Blinded Guest Key $B_g$ \& Scoped Tag $I_{\mathrm{ep}}$};
+
+\node[box, fill=fillTeal, text width=9.25cm] (pout) at (5.05, -0.72) {$1000/1000$ Honest Access, $0/1000$ Framing/Grafting/Quota Bypass, $\mathsf{Adv}^{V\text{-Anon}}{=}0.009$\\$451\times$ Smaller IM Secret ($32\,\mathrm{B}$), $0.28\,\mathrm{ms}$ ($129\,\mathrm{B}$) Guest Show, $28$ Lean~4.31.0 Proofs};
+
+\draw[arr, figBlue] (pblind.south) -- ($(pout.north)+(-2.45,0)$);
+\draw[arr, figBlue] (pmask.south) -- ($(pout.north)+(2.45,0)$);
+\draw[dashed, thick, gray!70] (0.28, -1.52) -- (0.28, 2.74);
+\end{tikzpicture}}
+\caption{Comparison between (a) the four mathematical and implementation collapses in \SPGS{} and \KAGAT{}~\cite{avizheh2026spgs,sun2026guestrepo} and (b) our pairing-free domain-separated framework \SFSPGS{} / \SFKAGAT{}.}
+\label{fig:arch}
+\end{figure*}
+
+Smart buildings and enterprise campuses frequently grant temporary access to visitors invited by registered hosts~\cite{chaum1991group,belenkiy2009randomizable}. Centralizing every visitor pass at a building server creates a live bottleneck and reveals host--visitor social graphs. Pure ad-hoc delegation without accountability prevents incident tracing when a visitor violates safety rules~\cite{bootle2016foundations,bellare2005foundations}.
+
+Avizheh, Safavi-Naini and Sun~\cite{avizheh2026spgs} recently introduced \SPGS{}, \KAGAT{} and the \texttt{GuestOnBoarding} codebase~\cite{sun2026guestrepo}. Permanent hosts join Layer~1 ($Sp$) under an issuance manager (IM) and an opening manager (OM). Each host then issues Layer-2 ($Sm$) credentials offline to visitors without contacting IM. Extending Bootle et al.~\cite{bootle2016foundations}, the authors claim two-layer traceability under corrupt IM ($\mathsf{CorrM}$), $k$-times enforcement and verifier-anonymous hosts.
+
+We audit every algorithm, hybrid reduction (Appendices~E--F~\cite{avizheh2026spgs}) and Python module~\cite{sun2026guestrepo}, uncovering four complete breaks (Fig.~\ref{fig:arch}). First, Algorithm~2 signs guest keys via $\sigma_{Sp} \leftarrow \mathcal{GS}.\mathsf{Sign}(gsk_i, Pk_{Sm})$ without layer separation or a guest key-knowledge proof. One Layer-1 $\mathsf{SignHU}(Sp, Pk^\star)$ query frames an honest zero-sponsorship host for arbitrary Layer-2 signatures ($1000/1000$, refuting Lemma~E.2(ii)). Every public Layer-2 signature also exposes a valid Layer-1 signature on $m^\star = Pk_{Sm}$ with zero $\mathsf{SignHU}(Sp)$ queries ($1000/1000$). Second, Section~IV-C instantiates $\mathcal{GS}$ with \texttt{BBS04}~\cite{boneh2004short}, where IM holds $\gamma$ and stores all host keys in \texttt{setup\_phase.py}. Calling $\mathsf{CorrM}()$ in Figure~2 frames any honest host ($1000/1000$) and mints untraceable phantom tokens ($1000/1000$). Third, Appendix~F never binds $Pk_{Sm}$ to $\sigma$, enabling policy grafting ($1000/1000$) and $1$-token quota denial of service ($1000/1000$). Meanwhile, \texttt{GuestOnBoarding} omits the message from Fiat--Shamir hashing and skips quota checks ($1000/1000$). Fourth, Section~IV-C sets commitment randomness $r=0$ and encrypts trace shares under verifier $V$'s own key $\mathsf{Pub}_V$, exposing hosts ($1000/1000$).
+
+We design pairing-free \SFSPGS{} and \SFKAGAT{} over \texttt{secp256k1} to fix all four failures. Our contributions are three-fold.
+\begin{enumerate}
+\item \emph{Four-Vector Falsification of \SPGS{} and \KAGAT{}.} We prove and demonstrate $Sp \leftrightarrow Sm$ cross-layer framing, $\mathsf{CorrM}()$ \texttt{BBS04} collapse, cross-guest policy grafting, prototype bypasses and verifier de-anonymization.
+\item \emph{Pairing-Free Domain-Separated Repair (\SFSPGS{} / \SFKAGAT{}).} We combine prefix-separated host signatures, a trapdoor-free host registry, a $4$-relation AOS~\cite{abe20021outofn} issuance proof escrowed to an offline Tracing Authority (TA) and epoch-scoped linkable guest presentations~\cite{liu2004linkable}.
+\item \emph{256-Bit C11 Benchmarks and Lean~4.31.0 Proofs.} We release standalone \texttt{secp256k1} C11 benchmarks ($N \in \{16,32,64,100\}$ hosts) and twenty-eight zero-\texttt{sorry} Lean~4.31.0 theorems.
+\end{enumerate}
+
+\section{Review of \SPGS{} and \KAGAT{}}
+\label{sec:review}
+
+Let $\mathcal{GS} = (\mathsf{GSetup},\allowbreak \mathsf{GKGen},\allowbreak \mathsf{Join},\allowbreak \mathsf{Sign},\allowbreak \mathsf{Verify},\allowbreak \mathsf{Open},\allowbreak \mathsf{Judge})$ be a dynamic group signature~\cite{bootle2016foundations} and $\mathcal{DS} = (\mathsf{Gen},\allowbreak \mathsf{Sign},\allowbreak \mathsf{Verify})$ be a digital signature scheme~\cite{avizheh2026spgs}.
+\begin{itemize}
+\item \emph{Generic \SPGS{}} (Algorithms~1--3~\cite{avizheh2026spgs}). Layer-1 enrollment runs $\mathcal{GS}.\mathsf{Join}$ between host $i$ ($usk[i]$) and IM ($msk_{IM}$) to issue $gsk_{Sp}[i]$ and record $\mathbf{reg}[i][Sp]$. For Layer-2 sponsorship, guest $j$ sends $Pk_{Sm} \leftarrow \mathcal{DS}.\mathsf{Gen}$ to sponsor $i$, who checks registry membership and returns $\sigma_{Sp} \leftarrow \mathcal{GS}.\mathsf{Sign}(gsk_{Sp}[i], Pk_{Sm})$. Algorithm~2 signs message $m$ via $\mathcal{GS}.\mathsf{Sign}(gsk_{Sp}[i], m)$ at Layer~$Sp$, or outputs $\Sigma_{Sm} = (Pk_{Sm}, \sigma_{Sp}, \sigma_{Sm} \leftarrow \mathcal{DS}.\mathsf{Sign}(Sk_{Sm}, m))$ at Layer~$Sm$. Verification checks $\mathcal{GS}.\mathsf{Verify}(gpk, Pk_{Sm}, \sigma_{Sp}) = 1$ and $\mathcal{DS}.\mathsf{Verify}(Pk_{Sm}, m, \sigma_{Sm}) = 1$, while opening runs $\mathcal{GS}.\mathsf{Open}(msk_{OM}, Pk_{Sm}, \sigma_{Sp})$.
+\item \emph{Concrete \texttt{BBS04}, \KAGAT{} and Prototype} (Sections~IV-C, V and Appendix~F~\cite{avizheh2026spgs,sun2026guestrepo}). Section~IV-C instantiates $\mathcal{GS}$ with \texttt{BBS04} ($A_i = g_1^{1/(\gamma+x_i)}$) and Pedersen commitment $C.\mathsf{Com}(sk) = g^{sk} h^0$ ($r = 0$, line~743). In \KAGAT{}, host $h$ splits trace token $w_h$ into $(b_n, k)$ Shamir shares and encrypts $s^\ast = w_h \parallel r$ under verifier $V$'s key $\mathsf{Pub}_V$ as $c_t = E(\mathsf{Pub}_V, w_h \parallel r)$. Host $h$ signs policy $m_p = \texttt{"Policy"} \parallel \mathsf{Attr} \parallel T_{\mathrm{exp}} \parallel c_t \parallel \dots$ via $\sigma \leftarrow \SPGS.\mathsf{Sign}(gsk_h, m_p, Sp)$, omitting $Pk_{Sm}$. Guest $g$ presents $(\mathsf{tok}_g = (m_p, \sigma), m_{\mathrm{req}}, \Sigma_{Sm})$ to $V$, which verifies $(m_p, \sigma)$ at $Sp$ and $(m_{\mathrm{req}}, \Sigma_{Sm})$ at $Sm$.
+\end{itemize}
+
+\section{Cryptanalysis of \SPGS{} and \KAGAT{}}
+\label{sec:attacks}
+
+\subsection{ATK-1 -- Bidirectional Cross-Layer Framing}
+
+Figure~2~\cite{avizheh2026spgs} lets $\mathcal{A}$ query $\mathsf{SignHU}(i, m, l)$ at $l \in \{Sp, Sm\}$. Adversary $\mathcal{A}$ wins by outputting $(m^\star, \Sigma^\star, l^\star)$ opening to an honest user outside $\mathsf{Q}_{\mathrm{sign}}$ at $l^\star$. Lemma~E.2 relies on $\mathsf{Hyb}_4$ (line~1383), assuming $\sigma_{Sp}^\star$ only ever signs keys inside $\mathsf{SponKeys}[i^\star]$.
+
+\begin{proposition}[Bidirectional Domain-Confusion Forgery]
+\label{prop:atk1}
+Against verbatim Algorithms~2--3~\cite{avizheh2026spgs}, adversary $\mathcal{A}$ breaks both directions of Traceability in polynomial time with probability~$1$.
+\begin{enumerate}
+\item \emph{$Sp \to Sm$ Zero-Sponsorship Framing (\texttt{ATK-1a}).} Pick honest host $i^\star$ with zero sponsored guests and sample $(Pk^\star, Sk^\star) \leftarrow \mathcal{DS}.\mathsf{Gen}()$. Query $\sigma^\star \leftarrow \mathsf{SignHU}(i^\star, Pk^\star, Sp)$ once and output $\Sigma_{Sm}^\star = (Pk^\star, \sigma^\star, \mathcal{DS}.\mathsf{Sign}(Sk^\star, m^\star))$ at $l^\star = Sm$ for any $m^\star$. Then $\SPGS.\mathsf{Verify}(gpk, m^\star, \Sigma_{Sm}^\star, Sm) = 1$, $\SPGS.\mathsf{Open}$ returns $i^\star$, and $(i^\star, m^\star, Sm) \notin \mathsf{Q}_{\mathrm{sign}}$.
+\item \emph{$Sm \to Sp$ Zero-Query Escalation (\texttt{ATK-1b/1c}).} Observe one honest Layer-2 signature $\Sigma_{Sm} = (Pk_{Sm}, \sigma_{Sp}, \sigma_{Sm})$ with zero $\mathsf{SignHU}(\cdot, \cdot, Sp)$ queries and output $(Pk_{Sm}, \sigma_{Sp}, Sp)$. Because $\mathsf{Join}^{Sm}$ omits a PoK of $Sk_{Sm}$, sending $Pk_{\mathrm{fake}} = \mathsf{encode}(m_{\mathrm{cmd}})$ also extracts a Layer-1 signature on arbitrary $m_{\mathrm{cmd}}$.
+\end{enumerate}
+\end{proposition}
+
+\subsection{ATK-2 -- \texttt{BBS04} Collapse Under \texorpdfstring{$\mathsf{CorrM}()$}{CorrM()}}
+
+Figure~2 (lines~555, 572~\cite{avizheh2026spgs}) initializes $\mathcal{A}$ with $msk_{IM}$ via $\mathsf{CorrM}()$ in the Traceability game. In Bootle et al.~\cite{bootle2016foundations}, $\mathsf{CorrM}$ safety requires users to bind secret $usk[i]$ inside $\mathbf{reg}[i]$ against IM. Section~IV-C instead uses \texttt{BBS04}~\cite{boneh2004short}, where IM holds master key $\gamma$. Line~1045 and \texttt{setup\_phase.py:26,126-129}~\cite{sun2026guestrepo} even store every host's $(x_i, A_i)$ directly on IM. Thus $\mathsf{CorrM}()$ hands $\gamma$ and $\{A_i, x_i\}$ to $\mathcal{A}$. First (\texttt{ATK-2a}), $\mathcal{A}$ signs with $(A_{i^\star}, x_{i^\star})$ to frame any honest host $i^\star$ ($1000/1000$). Second (\texttt{ATK-2b}), $\mathcal{A}$ picks fresh $x^\star \notin \{x_1,\dots,x_N\}$, sets $A^\star = g_1^{1/(\gamma+x^\star)}$ and mints valid phantom signatures where $\mathsf{Open}$ returns $\perp$ ($1000/1000$).
+
+\subsection{ATK-3 -- Policy Grafting and Prototype Bypasses}
+
+Appendix~F (line~1587~\cite{avizheh2026spgs}) checks $(m_p, \sigma)$ and $(m_{\mathrm{req}}, \Sigma_{Sm})$ separately with zero link between $\sigma$ and $Pk_{Sm}$. First (\texttt{ATK-3a}), restricted guest $g_2$ holding $\Sigma_{Sm}^{(2)}$ from host $h_2$ grafts an eavesdropped high-privilege policy $(m_p^{(1)}, \sigma^{(1)})$ from host $h_1$. Verification succeeds ($1000/1000$) and opening yields $h_1 \ne h_2$, refuting Appendix~F line~1589 ($\mathsf{Open}^{Sm} = \mathsf{Open}^{Sp}$). Second (\texttt{ATK-3b}), replaying one eavesdropped token $(m_p, \sigma)$ $k$ times repeats fixed $c_t$ and burns the host's quota ($1000/1000$). Auditing \texttt{GuestOnBoarding}~\cite{sun2026guestrepo} uncovers four further bugs. Module \texttt{schnorr\_zkp.py:40,50} omits the message from Fiat--Shamir hashing ($1000/1000$ cross-request replay, \texttt{ATK-3c}). Module \texttt{onboarding\_phase.py:120-125} grants \texttt{PASS\_GRANTED} before \texttt{zkp.verify} with zero quota counter ($1000/1000$ $>k$ bypass, \texttt{ATK-3d}). Meanwhile, \texttt{ec\_elgamel.py:27} truncates trailing zero bytes via \texttt{rstrip(b'\textbackslash0')} and \texttt{setup\_phase.py:32-34} uses constant copies \texttt{[secret]*n}.
+
+\subsection{ATK-4 -- Deterministic Commit and Verifier De-Anonymization}
+
+Section~IV-C (line~743~\cite{avizheh2026spgs}) sets $c = C.\mathsf{Com}(sk) = g^{sk} h^0$ with $r = 0$, giving zero hiding ($1000/1000$ distinguishing, \texttt{ATK-4a}). Algorithm~2 also sends static $Pk_{Sm}$ on every Layer-2 show, linking all visits of a guest. Worse, Theorem~V.1 (line~911) invokes IND-CPA of $c_t = E(\mathsf{Pub}_V, w_h \parallel r)$ against semi-honest verifier $V$. Because $V$ holds $\mathsf{Priv}_V$ (lines~854, 1528), $V$ decrypts $c_t$ on every visit to read $w_h \parallel r$. Under \texttt{setup\_phase.py:23} ($w_i = H(\texttt{str}(i))$) or $b_n - 1$ peer corruptions, $V$ identifies the host on visit~1 ($1000/1000$, \texttt{ATK-4b}).
+
+\section{Repaired Framework -- \SFSPGS{} and \SFKAGAT{}}
+\label{sec:repair}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.95\textwidth]{paper/figures/fig_spgs_evaluation.pdf}
+\caption{Empirical C11 evaluation across $1000$ trials over $256$-bit \texttt{secp256k1} with SHA-256 (AMD Ryzen Threadripper 7960X, Windows 11 x64, \texttt{Clang 22.1.0 -O3}) comparing \SPGS{} / \KAGAT{}~\cite{avizheh2026spgs,sun2026guestrepo} against \SFSPGS{} / \SFKAGAT{}.}
+\label{fig:eval}
+\end{figure*}
+
+\subsection{Pairing-Free Domain-Separated Construction}
+
+\SFSPGS{} and \SFKAGAT{} run over prime-order \texttt{secp256k1} $\mathbb{G} = \langle G \rangle$ ($\mathbb{G}^\ast = \mathbb{G} \setminus \{\mathcal{O}\}$). Setup derives generator $H = \mathsf{HashToCurve}(\texttt{"SF-SPGS-H-GEN"})$ ($\log_G H$ unknown) and offline TA key $\mathsf{Pub}_{TA} = x_{TA} G$ ($x_{TA}$ withheld from IM and $V$). Three byte-disjoint prefixes separate all layers ($\mathsf{DOM}_{L1} = \texttt{0x01\dots}$, $\mathsf{DOM}_{\mathrm{ISS}} = \texttt{0x02\dots}$ and $\mathsf{DOM}_{L2} = \texttt{0x03\dots}$).
+\begin{itemize}
+\item \emph{Keyless Host Registry ($\mathsf{Join}^{Sp}$).} Host $i \in \{1,\dots,N\}$ samples $x_i \leftarrow \mathbb{Z}_q^\ast$, sets $P_i = x_i G$, and registers $(i, P_i)$ with a Schnorr PoK of $x_i$. IM verifies the PoK and signs the append-only roster $\mathcal{R} = (P_1,\dots,P_N)$ under $32$-byte key $sk_{IM}$, holding zero host secrets and zero $\gamma$. Layer-1 direct signatures prove $1$-out-of-$N$ AOS ring membership over $\mathcal{R}$ under $\mathsf{DOM}_{L1}$ with TA escrow $(U, W) = (u G, P_i + u \mathsf{Pub}_{TA})$.
+\item \emph{PoK-Gated Blinded Sponsorship ($\mathsf{Issue}$).} Guest $g$ samples $(sk_g, b_g) \leftarrow (\mathbb{Z}_q^\ast)^2$, sets blinded key $B_g = (sk_g + b_g) G$, and proves knowledge of $d_g = sk_g + b_g \bmod q$ to sponsor $h$. Sponsor $h$ verifies the PoK, fixes policy $\mathsf{pol} = (\mathsf{Attr}, T_{\mathrm{exp}}, k, \mathsf{epoch})$, samples $u \leftarrow \mathbb{Z}_q^\ast$, and encrypts $P_h$ exclusively to TA as $(U, W) = (u G, P_h + u \mathsf{Pub}_{TA})$. Sponsor $h$ then computes a $4$-relation $1$-out-of-$N$ AOS proof~\cite{abe20021outofn,chaum1992wallet} $\Pi_{\mathrm{AOS}} = (c_1, s_1,\dots,s_N, s_u)$ over $\mathsf{DOM}_{\mathrm{ISS}} \parallel \mathcal{R} \parallel B_g \parallel \mathsf{pol} \parallel U \parallel W$ using $(R_{h,1}, R_{h,2}, R_{h,3}, R_{h,4}) = (\alpha G, \beta G, \alpha G + \beta \mathsf{Pub}_{TA}, \alpha H)$ to bind $(U, W)$ to $P_h \in \mathcal{R}$.
+\item \emph{Epoch-Scoped Linkable Presentation ($\mathsf{Show}$ / $\mathsf{Check}$ / $\mathsf{Open}$).} On visit $v \in \{1,\dots,k\}$, guest $g$ derives $J_{\mathrm{ep}} = \mathsf{HashToCurve}(\texttt{"SF-KAGAT-EPOCH"} \parallel \mathsf{epoch} \parallel B_g) \in \mathbb{G}^\ast$, sets tag $I_{\mathrm{ep}} = d_g J_{\mathrm{ep}}$~\cite{liu2004linkable}, and computes Chaum--Pedersen DLEQ proof $\pi_{\mathrm{show}} = (c_{\mathrm{sh}}, s_{\mathrm{sh}})$ over $\mathsf{DOM}_{L2} \parallel B_g \parallel \mathsf{pol} \parallel U \parallel W \parallel I_{\mathrm{ep}} \parallel m_{\mathrm{req}} \parallel \mathsf{nonce}_V$. Verifier $V$ checks $\Pi_{\mathrm{AOS}}$ and $\pi_{\mathrm{show}}$, rejects duplicate $(I_{\mathrm{ep}}, \mathsf{nonce}_V)$ tuples, and enforces $\mathsf{cnt}[I_{\mathrm{ep}}] \le k$. Only offline TA opens $(U, W)$ via $P_h = W - x_{TA} U \in \mathcal{R}$.
+\end{itemize}
+
+\begin{theorem}[Cross-Layer Non-Frameability, $\mathsf{CorrM}$ Resilience, Grafting Resistance and Verifier Anonymity]
+\label{thm:main}
+In the ROM under ECDLP and DDH over $\mathbb{G}$, \SFSPGS{} and \SFKAGAT{} provide three core guarantees.
+\begin{enumerate}
+\item \emph{Bidirectional Layer Separation and $\mathsf{CorrM}$ Non-Frameability.} Disjoint prefixes $\mathsf{DOM}_{L1}$, $\mathsf{DOM}_{\mathrm{ISS}}$ and $\mathsf{DOM}_{L2}$ prevent cross-layer signature reuse. Corrupting IM leaks only roster key $sk_{IM}$, so forging a proof opening to honest $P_{i^\star} \in \mathcal{R}$ or outside $\mathcal{R}$ reduces to ECDLP.
+\item \emph{Cryptographic Policy Binding and Exact Quota-$k$ Enforcement.} $\Pi_{\mathrm{AOS}}$ hashes $B_g \parallel \mathsf{pol} \parallel U \parallel W$ and $\pi_{\mathrm{show}}$ proves $\log_G B_g = \log_{J_{\mathrm{ep}}} I_{\mathrm{ep}}$ over the identical tuple. Cross-guest policy swaps invalidate $\Pi_{\mathrm{AOS}}$, and deterministic $I_{\mathrm{ep}} = d_g J_{\mathrm{ep}}$ caps each credential at $k$ fresh verifier challenges.
+\item \emph{Host and Guest Anonymity Against Semi-Honest $V$.} Witness-indistinguishable $\Pi_{\mathrm{AOS}}$ and DDH of $(G, \mathsf{Pub}_{TA}, U, W - P_h)$ hide $h \in \{1,\dots,N\}$ from $V$, while blinding $b_g$ unlinks $B_g$ across sponsorships.
+\end{enumerate}
+\end{theorem}
+
+\section{Formal Verification and C11 Evaluation}
+\label{sec:eval}
+
+\begin{table}[!t]
+\caption{Comparison of \SPGS{} / \KAGAT{}~\cite{avizheh2026spgs,sun2026guestrepo} and \SFSPGS{} / \SFKAGAT{} ($1000$ \texttt{secp256k1} Trials, $N=100$ Hosts, Quota $k=5$)}
+\label{tab:comp}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Metric / Security Property & \SPGS{} / \KAGAT{}~\cite{avizheh2026spgs,sun2026guestrepo} & \SFSPGS{} / \SFKAGAT{} (Ours) \\
+\midrule
+ATK-1a/b $Sp{\to}Sm$ / $Sm{\to}Sp$ Frame & $1000 / 1000$ / $1000 / 1000$ & $\mathbf{0 / 1000}$ / $\mathbf{0 / 1000}$ \\
+ATK-2a/b $\mathsf{CorrM}()$ Frame / Phantom & $1000 / 1000$ / $1000 / 1000$ & $\mathbf{0 / 1000}$ / $\mathbf{0 / 1000}$ \\
+ATK-3a Policy Graft ($\mathsf{Open}^{Sm}{\ne}\mathsf{Open}^{Sp}$) & $1000 / 1000$ ($100\%$ split trace) & $\mathbf{0 / 1000}$ ($B_g$-locked AOS) \\
+ATK-3b/d $1$-Tok DoS / Repo $>k$ Bypass & $1000 / 1000$ / $1000 / 1000$ & $\mathbf{0 / 1000}$ / $\mathbf{0 / 1000}$ (exact $k$) \\
+ATK-4a/b $r{=}0$ Hide / $V$ Host De-Anon & $1000 / 1000$ / $1000 / 1000$ & $\mathsf{Adv}{=}0.014$ / $\mathsf{Adv}{=}0.009$ \\
+IM Secret / Total State ($N{=}100$) & $14{,}438\,\mathrm{B}$ / $14{,}438\,\mathrm{B}$ & $\mathbf{32\,\mathrm{B}}$ ($\mathbf{451\times}$) / $\mathbf{3{,}332\,\mathrm{B}}$ \\
+Guest Show Size / Latency / Pairings & $230\,\mathrm{B}$ / $3$ \texttt{BBS04} pairings & $\mathbf{129\,\mathrm{B}}$ / $\mathbf{0.28\,\mathrm{ms}}$ / $\mathbf{0}$ \textbf{pairings} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\textbf{Machine-Checked Lean~4.31.0 Proofs.} We mechanized twenty-eight zero-\texttt{sorry} theorems across five Lean~4.31.0~\cite{moura2021lean4} modules (\texttt{VerifiedSFSPGS}). Module~1 proves $Sp \to Sm$ framing (\texttt{ATK-1a}), $Sm \to Sp$ escalation (\texttt{ATK-1b}) and unauthenticated $\mathsf{Join}^{Sm}$ extraction (\texttt{ATK-1c}). It also proves prefix disjointness and two-point Schnorr extraction. Module~2 proves \texttt{BBS04} $\mathsf{CorrM}()$ framing (\texttt{ATK-2a}) and unregistered phantom minting (\texttt{ATK-2b}). It further proves trapdoor-free host non-frameability and $4$-relation AOS escrow soundness. Module~3 proves cross-guest policy grafting (\texttt{ATK-3a}), $1$-token quota exhaustion (\texttt{ATK-3b}) and message-omitted ZKP replay (\texttt{ATK-3c}). It then proves bound-policy soundness and exact $k$-visit DLEQ tag uniqueness. Module~4 proves $r=0$ commitment leakage (\texttt{ATK-4a}), verifier $\mathsf{Priv}_V$ decryption (\texttt{ATK-4b}), blinding hiding and TA-escrow independence. Module~5 proves $N$-member AOS completeness, TA opening exactness and the capstone theorem. Cold checks under \texttt{-DwarningAsError=true} and \texttt{\#print axioms} confirmed zero \texttt{sorryAx}.
+
+\textbf{C11 Evaluation.} We built $256$-bit \texttt{secp256k1}, SHA-256 and $4$-relation AOS proofs in C11 (\texttt{Clang 22.1.0 -O3}, Threadripper 7960X). Table~\ref{tab:comp} and Fig.~\ref{fig:eval} report the results. Original \SPGS{}, \KAGAT{} and \texttt{GuestOnBoarding} suffered $1000/1000$ exploits across all eleven attack sub-experiments. \SFSPGS{} and \SFKAGAT{} achieved $1000/1000$ honest access and within-epoch linking while cutting all nine forgery, grafting and quota attacks to $0/1000$. Commitment distinguishing advantage dropped to $0.0140$ ($486/1000$ wins) and verifier host-identification advantage dropped to $0.0090$ ($491/1000$ wins). Removing IM's host-secret table shrank IM secrets $451\times$ ($14{,}438\,\mathrm{B} \to 32\,\mathrm{B}$, total state $3{,}332\,\mathrm{B}$ at $N=100$). Host setup state shrank $10.3\times$ ($672\,\mathrm{B} \to 65\,\mathrm{B}$) and guest show proofs shrank $1.78\times$ ($230\,\mathrm{B} \to 129\,\mathrm{B}$). Guest $\mathsf{Show}$ took $0.28\,\mathrm{ms}$ and TA $\mathsf{Open}$ took $0.062\,\mathrm{ms}$. Pairing-free AOS $\mathsf{Issue}$ and $\mathsf{Check}$ scaled from $8.27 / 8.50\,\mathrm{ms}$ ($N=16$) to $51.31 / 50.89\,\mathrm{ms}$ ($N=100$).
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+\SPGS{} and \KAGAT{}~\cite{avizheh2026spgs,sun2026guestrepo} collapse under bidirectional cross-layer framing, \texttt{BBS04} manager corruption, unbound policy grafting, prototype bypasses and verifier-held trace decryption. \SFSPGS{} and \SFKAGAT{} restore two-layer non-frameability, trapdoor-free registry integrity, exact $k$-quota enforcement and semi-honest verifier anonymity without pairings, backed by twenty-eight Lean~4.31.0 theorems.
+
+\textbf{Preliminary Work Notice.} This document is an unrefereed preliminary working draft released strictly ``AS IS'' for academic verification. All intellectual property and credit for external schemes remain exclusively with their original authors.
+
+\IEEEtriggeratref{7}
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

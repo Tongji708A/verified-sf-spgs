@@ -1,0 +1,37 @@
+{
+  "platform": "Windows 11 x86-64",
+  "cpu": "AMD Ryzen Threadripper 7960X 24C/48T",
+  "compiler": "Clang 22.1.0 -O3 -std=c11 -Wall -Wextra -Werror",
+  "curve": "secp256k1 (256-bit prime field F_p, prime order q)",
+  "trials": 1000,
+  "quota_k": 5,
+  "attacks": {
+    "atk1a_sp_to_sm_frame": {"orig": 1000, "sf_spgs": 0},
+    "atk1b_sm_to_sp_escal": {"orig": 1000, "sf_spgs": 0},
+    "atk1c_cmd_join_escal": {"orig": 1000, "sf_spgs": 0},
+    "atk2a_corrm_frame": {"orig": 1000, "sf_spgs": 0},
+    "atk2b_corrm_untraceable": {"orig": 1000, "sf_spgs": 0},
+    "atk3a_policy_graft": {"orig": 1000, "orig_split_open": 1000, "sf_kagat": 0},
+    "atk3b_quota_burn_dos": {"orig": 1000, "sf_kagat": 0},
+    "atk3c_repo_zero_msg_replay": {"orig": 1000, "sf_kagat": 0},
+    "atk3d_repo_over_k_bypass": {"orig": 1000, "sf_kagat": 0},
+    "atk4a_det_commitment": {"orig_wins": 1000, "sf_wins": 486, "sf_adv": 0.0140},
+    "atk4b_verifier_deanon": {"orig_wins": 1000, "sf_wins": 491, "sf_adv": 0.0090}
+  },
+  "completeness": {"sf_honest_complete": 1000, "sf_guest_same_link": 1000},
+  "storage_bytes": {
+    "orig_host_setup": 672,
+    "orig_im_setup": 14438,
+    "orig_guest_show": 230,
+    "sf_host_secret_plus_opkey": 65,
+    "sf_im_secret_key": 32,
+    "sf_im_total_N100": 3332,
+    "sf_guest_show_proof": 129
+  },
+  "benchmarks": [
+    {"N": 16, "host_issue_ms": 8.2741, "guest_show_ms": 0.2800, "verifier_check_ms": 8.4965, "ta_open_ms": 0.0622, "issue_tok_bytes": 1260},
+    {"N": 32, "host_issue_ms": 16.2121, "guest_show_ms": 0.2780, "verifier_check_ms": 16.6835, "ta_open_ms": 0.0616, "issue_tok_bytes": 2284},
+    {"N": 64, "host_issue_ms": 32.6836, "guest_show_ms": 0.2960, "verifier_check_ms": 32.8030, "ta_open_ms": 0.0620, "issue_tok_bytes": 4332},
+    {"N": 100, "host_issue_ms": 51.3050, "guest_show_ms": 0.2780, "verifier_check_ms": 50.8922, "ta_open_ms": 0.0623, "issue_tok_bytes": 6636}
+  ]
+}
