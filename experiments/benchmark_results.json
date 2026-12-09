@@ -2,36 +2,46 @@
   "platform": "Windows 11 x86-64",
   "cpu": "AMD Ryzen Threadripper 7960X 24C/48T",
   "compiler": "Clang 22.1.0 -O3 -std=c11 -Wall -Wextra -Werror",
-  "curve": "secp256k1 (256-bit prime field F_p, prime order q)",
+  "curve": "secp256k1 (256-bit prime field F_p, prime order q; local C11 structural substitute for pairing-based BBS04)",
   "trials": 1000,
+  "trial_hosts_N": 16,
   "quota_k": 5,
-  "attacks": {
-    "atk1a_sp_to_sm_frame": {"orig": 1000, "sf_spgs": 0},
-    "atk1b_sm_to_sp_escal": {"orig": 1000, "sf_spgs": 0},
-    "atk1c_cmd_join_escal": {"orig": 1000, "sf_spgs": 0},
-    "atk2a_corrm_frame": {"orig": 1000, "sf_spgs": 0},
-    "atk2b_corrm_untraceable": {"orig": 1000, "sf_spgs": 0},
-    "atk3a_policy_graft": {"orig": 1000, "orig_split_open": 1000, "sf_kagat": 0},
-    "atk3b_quota_burn_dos": {"orig": 1000, "sf_kagat": 0},
-    "atk3c_repo_zero_msg_replay": {"orig": 1000, "sf_kagat": 0},
-    "atk3d_repo_over_k_bypass": {"orig": 1000, "sf_kagat": 0},
-    "atk4a_det_commitment": {"orig_wins": 1000, "sf_wins": 486, "sf_adv": 0.0140},
-    "atk4b_verifier_deanon": {"orig_wins": 1000, "sf_wins": 491, "sf_adv": 0.0090}
+  "confirmed_simulations": {
+    "atk1a_sp_to_sm_frame": {"sim_orig": 1000, "sf_spgs": 0},
+    "atk3a_policy_graft": {"sim_orig": 1000, "sim_orig_split_open": 1000, "sf_kagat": 0, "sf_kagat_split_open": 0},
+    "atk3c_repo_msg_omitted_zkp": {"sim_repo": 1000, "sf_kagat": 0}
   },
-  "completeness": {"sf_honest_complete": 1000, "sf_guest_same_link": 1000},
+  "narrowed_diagnostics": {
+    "diag1b_pk_only_l1_verify": {"sim_orig": 1000, "sf_spgs": 0},
+    "diag1c_sf_unauth_join_accepted": 0,
+    "diag2a_server_retained_key_vs_xop": {"retained_gsk": 1000, "sf_spgs_xop_only": 0}
+  },
+  "sf_properties": {
+    "sf_honest_complete": 1000,
+    "sf_guest_same_link": 1000,
+    "sf_replay_burned_extra_slot": 0,
+    "sf_over_k_accepted": 0,
+    "sf_pedersen_parity_wins": 485,
+    "sf_pedersen_parity_adv": 0.0150,
+    "sf_qtag_parity_wins": 498,
+    "sf_qtag_parity_adv": 0.0020
+  },
   "storage_bytes": {
-    "orig_host_setup": 672,
-    "orig_im_setup": 14438,
-    "orig_guest_show": 230,
-    "sf_host_secret_plus_opkey": 65,
-    "sf_im_secret_key": 32,
-    "sf_im_total_N100": 3332,
-    "sf_guest_show_proof": 129
+    "orig_paper_host_setup_charm": 672,
+    "orig_paper_server_setup_charm_N100": 14438,
+    "orig_paper_host_token_json": 1605,
+    "orig_paper_guest_show_charm": 230,
+    "sf_host_secret_plus_opkey_raw": 65,
+    "sf_opener_secret_key_raw": 32,
+    "sf_registry_plus_opener_raw_N100": 3332,
+    "sf_host_issue_tok_raw_N16": 1260,
+    "sf_host_issue_tok_raw_N100": 6636,
+    "sf_guest_show_proof_raw": 129
   },
   "benchmarks": [
-    {"N": 16, "host_issue_ms": 8.2741, "guest_show_ms": 0.2800, "verifier_check_ms": 8.4965, "ta_open_ms": 0.0622, "issue_tok_bytes": 1260},
-    {"N": 32, "host_issue_ms": 16.2121, "guest_show_ms": 0.2780, "verifier_check_ms": 16.6835, "ta_open_ms": 0.0616, "issue_tok_bytes": 2284},
-    {"N": 64, "host_issue_ms": 32.6836, "guest_show_ms": 0.2960, "verifier_check_ms": 32.8030, "ta_open_ms": 0.0620, "issue_tok_bytes": 4332},
-    {"N": 100, "host_issue_ms": 51.3050, "guest_show_ms": 0.2780, "verifier_check_ms": 50.8922, "ta_open_ms": 0.0623, "issue_tok_bytes": 6636}
+    {"N": 16, "host_issue_ms": 7.7551, "guest_show_ms": 0.2655, "verifier_check_ms": 7.9504, "ta_open_ms": 0.0602, "issue_tok_bytes": 1260},
+    {"N": 32, "host_issue_ms": 15.3628, "guest_show_ms": 0.2662, "verifier_check_ms": 15.4863, "ta_open_ms": 0.0599, "issue_tok_bytes": 2284},
+    {"N": 64, "host_issue_ms": 30.4263, "guest_show_ms": 0.2621, "verifier_check_ms": 30.5886, "ta_open_ms": 0.0603, "issue_tok_bytes": 4332},
+    {"N": 100, "host_issue_ms": 47.5427, "guest_show_ms": 0.2625, "verifier_check_ms": 47.6752, "ta_open_ms": 0.0621, "issue_tok_bytes": 6636}
   ]
 }

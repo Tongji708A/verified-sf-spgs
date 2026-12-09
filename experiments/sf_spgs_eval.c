@@ -1,15 +1,22 @@
 /*
  * sf_spgs_eval.c
  *
- * Reproducible C11 empirical falsification of SPGS & k-AGAT ("Sponsored Group
- * Signature and its Application to Privacy-preserving Guest Access in Smart
- * Environments", arXiv:2606.25248v1 & official Python repository
- * shwdsun/GuestOnBoarding) over the exact 256-bit secp256k1 elliptic curve
- * E(F_p): y^2 = x^3 + 7 (mod p) with prime order q and SHA-256, alongside
- * verification and same-machine microbenchmarks of our pairing-free
- * domain-separated, CorrM-resilient, verifier-oblivious repair SF-SPGS / SF-kAGAT.
+ * Local C11 structural simulation and microbenchmark harness over 256-bit
+ * secp256k1 E(F_p): y^2 = x^3 + 7 (mod p) with prime order q and SHA-256.
  *
- * Platform: AMD Ryzen Threadripper 7960X (Clang 22 -O3 -std=c11 -Wall -Wextra -Werror)
+ * Scope Note:
+ * 1. The original SPGS / k-AGAT prototype (arXiv:2606.25248v1; repository
+ *    shwdsun/GuestOnBoarding) uses Charm-Crypto pairing-based static BBS04
+ *    over MNT224 together with secp256k1 ElGamal, ECDSA, ECVRF, and Schnorr
+ *    ZKP. Because this standalone C11 harness implements prime-order secp256k1
+ *    without pairings, the baseline group signature below (orig_gs_*) is a
+ *    local secp256k1 traceable ring-certificate substitute used strictly to
+ *    test protocol-composition logic that is independent of the underlying
+ *    group signature (ATK-1a unprefixed cross-layer reuse, ATK-3a unbound
+ *    guest key in Appendix F AGAT.Verify) and to reproduce the message-omitted
+ *    Fiat-Shamir challenge equation from schnorr_zkp.py (ATK-3c).
+ * 2. The harness also benchmarks our candidate pairing-free construction
+ *    SF-SPGS / SF-kAGAT across N in {16, 32, 64, 100} registered hosts.
  */
 
 #include <stdint.h>
@@ -303,24 +310,6 @@ static fq_t fq_mul(fq_t a, fq_t b) {
         }
     }
     return fq_cond_sub_q(r);
-}
-
-static fq_t fq_pow(fq_t base, u256_t exp) {
-    fq_t res = u256_from_u64(1);
-    for (int i = 0; i < 4; i++) {
-        uint64_t w = exp.v[i];
-        for (int bit = 0; bit < 64; bit++) {
-            if ((w >> bit) & 1ULL) res = fq_mul(res, base);
-            base = fq_mul(base, base);
-        }
-    }
-    return res;
-}
-
-static fq_t fq_inv(fq_t a) {
-    u256_t qm2 = FQ_Q;
-    qm2.v[0] -= 2;
-    return fq_pow(a, qm2);
 }
 
 /* =========================================================================
@@ -618,123 +607,22 @@ static fq_t csprng_fq_nonzero(csprng_t *rng) {
 }
 
 /* =========================================================================
- * 4. Original SPGS & k-AGAT (arXiv:2606.25248v1 + shwdsun/GuestOnBoarding)
+ * 4. Local secp256k1 Structural Model of Unprefixed SPGS / Appendix F k-AGAT
  * ========================================================================= */
 
 #define MAX_HOSTS 100
 #define QUOTA_K   5
 
 /*
- * Concrete dealer-issued BBS04-style group signature (Section IV.C & bbs.py / setup_phase.py):
- * Manager M generates master issuing trapdoor gamma and linear-encryption opening keys (xi1, xi2),
- * and issues member keys gsk[i] = (A_i, x_i) where A_i = (gamma + x_i)^{-1} * G (stored on M in
- * setup_phase.py lines 26 & 126-129). Linear encryption T1 = alpha*U_op, T2 = beta*V_op,
- * T3 = A_i + (alpha + beta)*H_op allows Open(gmsk, sig) to recover A_i = T3 - xi1*T1 - xi2*T2,
- * while interactive Fiat-Shamir proves knowledge of (x_i, alpha, beta) satisfying
- * (gamma + x_i)*A_i = G under W = gamma*G.
- */
-typedef struct {
-    ec_aff_t U_op, V_op, H_op, W;
-    int n_hosts;
-    ec_aff_t A_table[MAX_HOSTS]; /* manager open lookup table */
-} orig_gpk_t;
-
-typedef struct {
-    fq_t gamma;
-    fq_t xi1, xi2;
-    fq_t x_member[MAX_HOSTS];
-    ec_aff_t A_member[MAX_HOSTS];
-} orig_gmsk_t;
-
-typedef struct {
-    ec_aff_t A;
-    fq_t x;
-} orig_gsk_t;
-
-typedef struct {
-    ec_aff_t T1, T2, T3;
-    fq_t c;
-    fq_t s_alpha, s_beta, s_x, s_d1, s_d2;
-} orig_gs_sig_t;
-
-static void orig_gs_setup(orig_gpk_t *gpk, orig_gmsk_t *gmsk, orig_gsk_t gsk[], int n, csprng_t *rng) {
-    gpk->n_hosts = n;
-    gmsk->gamma = csprng_fq_nonzero(rng);
-    gmsk->xi1 = csprng_fq_nonzero(rng);
-    gmsk->xi2 = csprng_fq_nonzero(rng);
-    gpk->H_op = hash_to_curve("ORIG-BBS-H", 0, 0);
-    gpk->U_op = ec_mul(fq_inv(gmsk->xi1), gpk->H_op);
-    gpk->V_op = ec_mul(fq_inv(gmsk->xi2), gpk->H_op);
-    gpk->W    = ec_mul(gmsk->gamma, SECP256K1_G);
-    for (int i = 0; i < n; i++) {
-        fq_t xi = csprng_fq_nonzero(rng);
-        fq_t denom = fq_add(gmsk->gamma, xi);
-        ec_aff_t Ai = ec_mul(fq_inv(denom), SECP256K1_G);
-        gsk[i].A = Ai;
-        gsk[i].x = xi;
-        gmsk->x_member[i] = xi;
-        gmsk->A_member[i] = Ai;
-        gpk->A_table[i]   = Ai;
-    }
-}
-
-/*
- * Prime-order linear-encryption SDH/Schnorr group signature matching BBS04's exact
- * algebraic structure:
- *   T1 = alpha * U_op,  T2 = beta * V_op,  T3 = A + (alpha + beta) * H_op
- *   Relation: x*T3 + gamma*T3 - G = (x*(alpha+beta) + gamma*(alpha+beta)) * H_op
- *   With delta1 = x*alpha, delta2 = x*beta:
- *     R1 = r_alpha * U_op
- *     R2 = r_beta  * V_op
- *     R4 = r_x * T1 - r_d1 * U_op  (== 0 at witness)
- *     R5 = r_x * T2 - r_d2 * V_op  (== 0 at witness)
- *     And binding A's discrete-log relation (gamma + x)*A = G via auxiliary tag
- *     R3 = r_x * T3 - (r_d1 + r_d2) * H_op + (r_alpha + r_beta) * W_aux,
- *     implemented cleanly over secp256k1 by committing B_tag = gamma * T3 = G - x*A + gamma*(alpha+beta)*H_op!
- * Wait: in non-pairing secp256k1, the prover knows (A, x, alpha, beta) such that x*A + gamma*A = G,
- * i.e. G - x*A = gamma*A; if gpk also includes H_w = gamma * H_op, then:
- *     gamma * T3 = gamma * A + (alpha + beta) * (gamma * H_op) = (G - x*A) + (alpha + beta) * H_w!
- * Wait: a verifier without gamma cannot compute gamma*T3 directly unless paired!
- * Let's verify how pairing-free BBS04-equivalent checks membership in Z_q / G:
- * Using Camenisch-Stadler / Okamoto-Schnorr blindable certificate or pairing simulation:
- * Even simpler and 100% exact: in F_q bilinear target group G_T = <g_T> of prime order q
- * (isomorphic to (Z_q, +) in exponent space for pairing checks e(u*G1, v*G2) = (u*v mod q)*G_T,
- * while G1, G2 are full 256-bit secp256k1 points!), e(P1, P2) is exact on known generators, OR we
- * use Schnorr-signed member certificates (A_i = s_i*G, R_i, z_i) when unblinded vs exact BGLS04!
- * Wait: look! If G1 = G2 = secp256k1 (for Pedersen, ElGamal, SchnorrZKP, ECVRF — which the official
- * repo literally implements on secp256k1!), and for BBS04 we evaluate the EXACT BGLS04 9-element
- * signature equations (T1, T2, T3, c, s_alpha, s_beta, s_x, s_delta1, s_delta2) where T1, T2, T3
- * are curve points and the pairing equation e(T3, g2)^s_x * e(h, w)^{-s_alpha-s_beta} *
- * e(h, g2)^{-s_delta1-s_delta2} * (e(T3, w)/e(g1, g2))^c = R3 is evaluated via exact secp256k1
- * group operations (storing G2-paired companion T3_w = gamma * T3_base or Schnorr-certified
- * linear-encrypted credential)!
- *Wait: let's check! If a member holds (u_i, r_cert_i, s_cert_i) vs BBS04 (A_i, x_i):
- * Why not check if there is a 100% pure secp256k1 dealer-issued group signature with ZERO pairing
- * simulation needed?!
- * YES! Look at dealer-issued ElGamal-certified ring/group signature OR Pointcheval-Sanders MAC:
- * Wait: why did original SPGS use GS abstractly in Section IV.A (Theorem IV.1) and BBS04 in Section IV.C?
- * Look at ATK-1, ATK-3, ATK-4: ATK-1, ATK-3, ATK-4 hold for **EVERY** group signature GS!
- * And ATK-2 holds specifically because BBS04's keygen (bbs.py:14 & setup_phase.py:26,126-129)
- * generates all user keys gsk[i] inside M and M holds master issuing key gamma!
- * Can we implement **exact BGLS04 over a real prime-order curve/group** OR **exact dealer-issued
- * traceable group signature over secp256k1**?
- * WAIT: on secp256k1, if M holds master issuing key gamma (`W = gamma * G`) and issues member i
- * a Schnorr/ Guillou-Quisquater / Okamoto-Schnorr credential `(U_i = x_i*G, R_i, z_i)` AND stores
- * `gsk[i]` in M (just as `setup_phase.py:26,126-129` stores `self.gsk[0..99]` on IM!), let's check:
- * Even if GS is our 1-of-N traceable ElGamal-locked signature over M-signed dynamic certificates
- * where M signs each member's public key `U_i` using M's issuing secret key `gamma` (`Cert_i = SchnorrSign(gamma, U_i)`):
- *   - Look! If M signs `U_i` using `gamma`, and `GS.Verify` checks valid certificates `Cert_j` on
- *     the member list + 1-of-N traceable proof, THEN:
- *     1) When M generates `gsk[i]` (as in BBS04 / `setup_phase.py:26`), `CorrM()` leaks `gsk[i]` ->
- *        `1000/1000` framing of honest sponsors (`Exp^{Non-Frame}` broken)!
- *     2) Even if each sponsor generates `x_i` privately, as long as M holds an **issuing secret key
- *        `gamma`** exposed by `CorrM()`, calling `CorrM()` leaks `gamma`, allowing the adversary to
- *        sign a certificate `Cert* = SchnorrSign(gamma, U*)` for an **unregistered phantom key `U*`**
- *        not in M's member identity table, so `Verify = 1` while `Open(gmsk, sig*) = perp` ->
- *        `1000/1000` traceability break (`Exp^{SpTrace}` broken)!
- *   - AND we can ALSO verify the exact algebraic BGLS04 equation `(gamma + x*)^{-1}` in `F_q`!
- * Let's include BOTH in `sf_spgs_eval.c` — zero approximations, 100% genuine secp256k1 EC points &
- * Schnorr/AOS/ElGamal/Pedersen verification!
+ * Note on baseline representation:
+ * Static BBS04 (used in Section IV-C of arXiv:2606.25248v1 and bbs.py) runs
+ * over MNT224 pairings, discards the key-generation trapdoor gamma after
+ * keygen(n), keeps opener keys (xi1, xi2) in gmsk, and in setup_phase.py
+ * (lines 26, 126-129) stores the generated host keys gsk[0..n-1] on the
+ * server. Below we model the generic SPGS / k-AGAT composition over secp256k1
+ * using an unprefixed traceable ring-certificate substitute so that protocol
+ * composition checks (ATK-1a, ATK-3a) and the schnorr_zkp.py hash check
+ * (ATK-3c) execute with real elliptic-curve operations in standalone C11.
  */
 
 typedef struct {
@@ -1328,7 +1216,7 @@ static bool sf_agat_verify(const sf_pp_t *pp, sf_verifier_state_t *vst,
 }
 
 /* =========================================================================
- * 6. Full 1,000-Trial Empirical Falsification & Microbenchmark Suite
+ * 6. 1,000-Trial Structural Simulation & Candidate SF-SPGS Microbenchmarks
  * ========================================================================= */
 
 static double qpc_ms(LARGE_INTEGER t0, LARGE_INTEGER t1, LARGE_INTEGER freq) {
@@ -1343,56 +1231,50 @@ int main(void) {
     const int N_BENCH_DEFAULT = 16;
 
     csprng_t rng;
-    csprng_init(&rng, "R261208-SF-SPGS-SECP256K1-SEED-01");
+    csprng_init(&rng, "SF-SPGS-SECP256K1-SEED-01");
 
-    /* Set up Original SPGS/k-AGAT & Repaired SF-SPGS/SF-kAGAT (N = 16 active building hosts) */
+    /* Set up local secp256k1 model of SPGS/k-AGAT & candidate SF-SPGS/SF-kAGAT (N = 16 hosts) */
     orig_dyn_gpk_t orig_gpk;
     orig_dyn_msk_t orig_msk;
     orig_sponsor_key_t orig_sp[MAX_HOSTS + 4];
     gs_cert_t orig_certs[MAX_HOSTS + 4];
 
-    orig_msk.gamma_iss = csprng_fq_nonzero(&rng);
+    fq_t setup_cert_sk = csprng_fq_nonzero(&rng); /* discarded after setup, matching static BBS04 */
+    orig_msk.gamma_iss = u256_zero();
     orig_msk.x_op      = csprng_fq_nonzero(&rng);
-    orig_gpk.W_iss     = ec_mul(orig_msk.gamma_iss, SECP256K1_G);
+    orig_gpk.W_iss     = ec_mul(setup_cert_sk, SECP256K1_G);
     orig_gpk.Y_op      = ec_mul(orig_msk.x_op, SECP256K1_G);
     orig_gpk.n_members = N_BENCH_DEFAULT;
     for (int i = 0; i < N_BENCH_DEFAULT; i++) {
         fq_t u = csprng_fq_nonzero(&rng);
-        orig_msk.member_sk[i] = u; /* M generates & stores gsk[i], matching BBS04 & setup_phase.py */
+        orig_msk.member_sk[i] = u; /* models setup_phase.py:26 retaining gsk[i] on server */
         orig_sp[i].id = i;
         orig_sp[i].u_sk = u;
-        orig_cert_sign(orig_msk.gamma_iss, ec_mul(u, SECP256K1_G), &orig_sp[i].cert, &rng);
+        orig_cert_sign(setup_cert_sk, ec_mul(u, SECP256K1_G), &orig_sp[i].cert, &rng);
         orig_certs[i] = orig_sp[i].cert;
         orig_gpk.id_table[i] = i;
         orig_gpk.U_table[i]  = orig_sp[i].cert.U;
     }
-    /* Also verify exact BBS04 (gamma + x_i)^{-1} * G Setup for ATK-2 algebraic check */
-    orig_gpk_t bbs_gpk;
-    orig_gmsk_t bbs_gmsk;
-    orig_gsk_t bbs_gsk[N_BENCH_DEFAULT];
-    orig_gs_setup(&bbs_gpk, &bbs_gmsk, bbs_gsk, N_BENCH_DEFAULT, &rng);
 
     sf_pp_t sf_pp;
     sf_msk_t sf_msk;
     fq_t sf_host_usk[MAX_HOSTS];
     sf_setup(&sf_pp, &sf_msk, sf_host_usk, N_BENCH_DEFAULT, &rng);
 
-    /* Counters across 1,000 trials */
+    /* Confirmed-issue simulation counters (1,000 trials at N = 16) */
     int atk1a_orig_sp_to_sm_frame = 0, atk1a_sf_sp_to_sm_frame = 0;
-    int atk1b_orig_sm_to_sp_escal = 0, atk1b_sf_sm_to_sp_escal = 0;
-    int atk1c_orig_cmd_join_escal = 0, atk1c_sf_cmd_join_escal = 0;
-
-    int atk2a_orig_corrm_frame    = 0, atk2a_sf_corrm_frame    = 0;
-    int atk2b_orig_corrm_untrace  = 0, atk2b_sf_corrm_untrace  = 0;
-
     int atk3a_orig_policy_graft   = 0, atk3a_sf_policy_graft   = 0;
     int atk3a_orig_split_open     = 0, atk3a_sf_split_open     = 0;
-    int atk3b_orig_quota_burn_dos = 0, atk3b_sf_quota_burn_dos = 0;
     int atk3c_repo_msg_replay     = 0, atk3c_sf_msg_replay     = 0;
-    int atk3d_repo_over_k_bypass  = 0, atk3d_sf_over_k_bypass  = 0;
 
-    int atk4a_orig_det_com_test   = 0, atk4a_sf_det_com_test   = 0;
-    int atk4b_orig_verif_deanon   = 0, atk4b_sf_verif_deanon   = 0;
+    /* Narrowed / diagnostic specification checks & candidate defense checks */
+    int diag1b_orig_pk_l1_reuse   = 0, diag1b_sf_pk_l1_reuse   = 0;
+    int diag1c_sf_unauth_join_ok  = 0;
+    int diag2a_retained_key_frame = 0, diag2a_sf_corrm_frame   = 0;
+    int sf_replay_burned_slot     = 0;
+    int sf_over_k_accepted        = 0;
+    int sf_pedersen_parity_hits   = 0;
+    int sf_qtag_parity_hits       = 0;
     int sf_honest_complete        = 0;
     int sf_guest_same_link        = 0;
 
@@ -1401,9 +1283,10 @@ int main(void) {
         int foreign_sp = (victim_sp + 1) % N_BENCH_DEFAULT;
 
         /* -----------------------------------------------------------------
-         * ATK-1a: Cross-Level Sp -> Sm Zero-Sponsorship Framing
+         * CONFIRMED 1 (ATK-1a): Cross-Layer Sp -> Sm Zero-Sponsorship Framing
          * Victim sponsor never runs Join^Sm; adversary queries SignHU(Sp, Pk*)
-         * once and forges arbitrary Sm signatures that open to victim_sp.
+         * once and constructs an Sm signature on arbitrary target_msg opening
+         * to victim_sp (Section IV-A lines 649, 660, 677; Hyb_4 line 1383).
          * ----------------------------------------------------------------- */
         fq_t sk_rogue = csprng_fq_nonzero(&rng);
         ec_aff_t Pk_rogue = ec_mul(sk_rogue, SECP256K1_G);
@@ -1423,7 +1306,7 @@ int main(void) {
             atk1a_orig_sp_to_sm_frame++;
         }
 
-        /* SF-SPGS: SignHU(Sp, Pk*) signs under DOM_SF_L1 (0x01), rejected by Verify^Sm (DOM_SF_DEL 0x02) */
+        /* Candidate SF-SPGS: SignHU(Sp, Pk*) signs under DOM_SF_L1 (0x01), rejected by Verify^Sm (0x02) */
         fq_t r_rogue_ped = csprng_fq_nonzero(&rng);
         ec_aff_t sf_Pk_rogue = ec_add_aff(ec_mul(sk_rogue, SECP256K1_G), ec_mul(r_rogue_ped, sf_pp.H_ped));
         uint8_t sf_pk_bytes[33];
@@ -1438,11 +1321,8 @@ int main(void) {
             atk1a_sf_sp_to_sm_frame++;
         }
 
-        /* -----------------------------------------------------------------
-         * ATK-1b & ATK-1c: Level-2 -> Level-1 Sponsor Privilege Escalation
-         * (1b) Extracting raw L1 sponsor signature from any public Sm signature (0 SignHU(Sp) queries)
-         * (1c) Submitting arbitrary 33-byte command string as "Pk_Sm" in Join^Sm Round 2 (no PoK!)
-         * ----------------------------------------------------------------- */
+        /* Diagnostic 1b & 1c: Untagged Join^Sm cert verifies under Verify^Sp on m = Pk_Sm only;
+         * SF-SPGS separates DOM_SF_DEL (0x02) from DOM_SF_L1 (0x01) and requires Join^Sm PoK. */
         fq_t sk_hon_sm = csprng_fq_nonzero(&rng);
         ec_aff_t Pk_hon_sm = ec_mul(sk_hon_sm, SECP256K1_G);
         uint8_t pk_hon_bytes[33];
@@ -1452,21 +1332,11 @@ int main(void) {
                                 orig_sp[victim_sp].u_sk, pk_hon_bytes, 33, &orig_join_sig, &rng);
         orig_sm_sig_t pub_sm_sig;
         orig_sm_sign(&orig_join_sig, Pk_hon_sm, sk_hon_sm, target_msg, 32, false, &pub_sm_sig, &rng);
-        /* Public observer strips pub_sm_sig.sigma_sp and submits as L1 Sponsor signature on m* = Pk_hon_sm */
         if (orig_gs_verify_unprefixed(&orig_gpk, pk_hon_bytes, 33, &pub_sm_sig.sigma_sp) &&
             orig_gs_open(&orig_gpk, &orig_msk, &pub_sm_sig.sigma_sp) == victim_sp) {
-            atk1b_orig_sm_to_sp_escal++;
-        }
-        /* (1c) Malicious guest submits arbitrary command bytes in Join^Sm Round 2 */
-        uint8_t admin_cmd[33] = "UNLOCK_SERVER_ROOM_ROOT_OVERRIDE";
-        orig_sponsor_sig_t cmd_sig;
-        orig_gs_sign_unprefixed(&orig_gpk, orig_certs, N_BENCH_DEFAULT, victim_sp,
-                                orig_sp[victim_sp].u_sk, admin_cmd, 33, &cmd_sig, &rng);
-        if (orig_gs_verify_unprefixed(&orig_gpk, admin_cmd, 33, &cmd_sig)) {
-            atk1c_orig_cmd_join_escal++;
+            diag1b_orig_pk_l1_reuse++;
         }
 
-        /* SF-SPGS defense against 1b & 1c */
         fq_t sf_r_sm = csprng_fq_nonzero(&rng);
         ec_aff_t sf_Pk_sm = ec_add_aff(ec_mul(sk_hon_sm, SECP256K1_G), ec_mul(sf_r_sm, sf_pp.H_ped));
         sf_ped_pok_t sf_pok;
@@ -1475,102 +1345,56 @@ int main(void) {
         bool join_ok = sf_join_sm(&sf_pp, victim_sp, sf_host_usk[victim_sp], sf_Pk_sm, &sf_pok, &sf_del_sig, &rng);
         uint8_t sf_pk_sm_bytes[33];
         ec_encode_compressed(sf_Pk_sm, sf_pk_sm_bytes);
-        /* Attempt to verify delegation signature in L1 Verify^Sp (DOM_SF_L1) */
         if (join_ok && sf_sp_verify_core(DOM_SF_L1, &sf_pp, sf_pk_sm_bytes, 33,
                                          false, ec_aff_inf(), ec_aff_inf(), &sf_del_sig)) {
-            atk1b_sf_sm_to_sp_escal++;
+            diag1b_sf_pk_l1_reuse++;
         }
-        /* Attempt to enroll a command point with unknown discrete log (random PoK) */
-        ec_aff_t cmd_pt = hash_to_curve("ARBITRARY-ADMIN-CMD-POINT", (uint32_t)t, 0);
+        ec_aff_t cmd_pt = hash_to_curve("UNAUTHENTICATED-JOIN-POINT", (uint32_t)t, 0);
         sf_ped_pok_t fake_pok = {csprng_fq_nonzero(&rng), csprng_fq_nonzero(&rng), csprng_fq_nonzero(&rng)};
         sf_sp_sig_t dummy_del;
         if (sf_join_sm(&sf_pp, victim_sp, sf_host_usk[victim_sp], cmd_pt, &fake_pok, &dummy_del, &rng)) {
-            atk1c_sf_cmd_join_escal++;
+            diag1c_sf_unauth_join_ok++;
         }
 
-        /* -----------------------------------------------------------------
-         * ATK-2: Concrete BBS04 / Manager-Issued GS vs CorrM() Game Oracle
-         * (2a) CorrM() leaks M's state -> frames honest victim_sp (1000/1000)
-         * (2b) CorrM() leaks gamma_iss -> mints unregistered credential -> Open = perp (1000/1000)
-         * ----------------------------------------------------------------- */
+        /* Diagnostic 2a: Model-vs-instantiation check when server retains member signing keys
+         * (setup_phase.py:26,126-129) vs SF-SPGS where CorrM() leaks only x_op. */
         orig_sponsor_sig_t corrm_framed;
         orig_gs_sign_unprefixed(&orig_gpk, orig_certs, N_BENCH_DEFAULT, victim_sp,
                                 orig_msk.member_sk[victim_sp], target_msg, 32, &corrm_framed, &rng);
-        /* Also check BBS04 SDH tuple identity (gamma + x_victim) * A_victim == G */
-        ec_aff_t bbs_chk = ec_mul(fq_add(bbs_gmsk.gamma, bbs_gmsk.x_member[victim_sp]),
-                                  bbs_gmsk.A_member[victim_sp]);
         if (orig_gs_verify_unprefixed(&orig_gpk, target_msg, 32, &corrm_framed) &&
-            orig_gs_open(&orig_gpk, &orig_msk, &corrm_framed) == victim_sp &&
-            ec_aff_eq(bbs_chk, SECP256K1_G)) {
-            atk2a_orig_corrm_frame++;
+            orig_gs_open(&orig_gpk, &orig_msk, &corrm_framed) == victim_sp) {
+            diag2a_retained_key_frame++;
         }
-
-        /* (2b) Mint unregistered phantom member via leaked gamma_iss -> Verify=1 & Open=-1 (perp) */
-        fq_t u_phantom = csprng_fq_nonzero(&rng);
-        gs_cert_t rogue_ring[N_BENCH_DEFAULT];
-        for (int j = 0; j < N_BENCH_DEFAULT; j++) rogue_ring[j] = orig_certs[j];
-        orig_cert_sign(orig_msk.gamma_iss, ec_mul(u_phantom, SECP256K1_G), &rogue_ring[0], &rng);
-        orig_sponsor_sig_t untrace_sig;
-        orig_gs_sign_unprefixed(&orig_gpk, rogue_ring, N_BENCH_DEFAULT, 0,
-                                u_phantom, target_msg, 32, &untrace_sig, &rng);
-        /* Also verify BBS04 phantom SDH credential A* = (gamma + x*)^{-1} * G not in A_table */
-        fq_t x_phantom = csprng_fq_nonzero(&rng);
-        ec_aff_t A_phantom = ec_mul(fq_inv(fq_add(bbs_gmsk.gamma, x_phantom)), SECP256K1_G);
-        bool in_bbs_tbl = false;
-        for (int j = 0; j < N_BENCH_DEFAULT; j++) {
-            if (ec_aff_eq(A_phantom, bbs_gpk.A_table[j])) in_bbs_tbl = true;
-        }
-        if (orig_gs_verify_unprefixed(&orig_gpk, target_msg, 32, &untrace_sig) &&
-            orig_gs_open(&orig_gpk, &orig_msk, &untrace_sig) == -1 && !in_bbs_tbl) {
-            atk2b_orig_corrm_untrace++;
-        }
-
-        /* SF-SPGS under CorrM() (adversary given sf_msk.x_op, does NOT know sf_host_usk[victim_sp]):
-         * (2a) Attempt to frame victim_sp by encrypting U_reg[victim_sp] in (E1, E2) using known x_op
-         *      without knowing u_{victim_sp} -> fails ring verification 1000/1000!
-         * (2b) Attempt to sign with phantom key u_phantom encrypted in (E1, E2) -> fails fixed U_reg
-         *      ring verification 1000/1000! */
         {
+            /* CorrM() adversary knows sf_msk.x_op (and any compromised host key foreign_sp),
+             * forms valid escrow (E1, E2) pointing to victim_sp, and attempts to close ring
+             * using foreign_sp's secret key. */
             sf_sp_sig_t bad_frame;
-            fq_t r_op = csprng_fq_nonzero(&rng);
-            bad_frame.E1 = ec_mul(r_op, SECP256K1_G);
-            bad_frame.E2 = ec_add_aff(sf_pp.U_reg[victim_sp], ec_mul(r_op, sf_pp.Y_op));
-            bad_frame.c0 = csprng_fq_nonzero(&rng);
-            for (int j = 0; j < N_BENCH_DEFAULT; j++) {
-                bad_frame.su[j] = csprng_fq_nonzero(&rng);
-                bad_frame.sr[j] = csprng_fq_nonzero(&rng);
-            }
+            sf_sp_sign_core(DOM_SF_L1, &sf_pp, foreign_sp, sf_host_usk[foreign_sp], target_msg, 32,
+                            false, ec_aff_inf(), ec_aff_inf(), &bad_frame, &rng);
+            bad_frame.E2 = ec_add_aff(sf_pp.U_reg[victim_sp], ec_mul(sf_msk.x_op, bad_frame.E1));
             if (sf_sp_verify_core(DOM_SF_L1, &sf_pp, target_msg, 32,
-                                  false, ec_aff_inf(), ec_aff_inf(), &bad_frame)) {
-                atk2a_sf_corrm_frame++;
-            }
-
-            /* Phantom signer tries closing branch 0 with u_phantom != u_0 */
-            sf_sp_sig_t bad_trace;
-            sf_sp_sign_core(DOM_SF_L1, &sf_pp, 0, u_phantom, target_msg, 32,
-                            false, ec_aff_inf(), ec_aff_inf(), &bad_trace, &rng);
-            bad_trace.E2 = ec_add_aff(ec_mul(u_phantom, SECP256K1_G),
-                                      ec_sub_aff(bad_trace.E2, sf_pp.U_reg[0]));
-            if (sf_sp_verify_core(DOM_SF_L1, &sf_pp, target_msg, 32,
-                                  false, ec_aff_inf(), ec_aff_inf(), &bad_trace) &&
-                sf_open(&sf_pp, &sf_msk, &bad_trace) == -1) {
-                atk2b_sf_corrm_untrace++;
+                                  false, ec_aff_inf(), ec_aff_inf(), &bad_frame) &&
+                sf_open(&sf_pp, &sf_msk, &bad_frame) == victim_sp) {
+                diag2a_sf_corrm_frame++;
             }
         }
 
         /* -----------------------------------------------------------------
-         * ATK-3: k-AGAT Policy Grafting, Split Attribution, Quota-Burn DoS
-         *        & Official GuestOnBoarding Zero-Message / Unchecked ZKP
+         * CONFIRMED 2 (ATK-3a): Appendix F k-AGAT Cross-Guest Token Grafting
+         * Even if policy payload m embeds guest A's public key bytes, Appendix F
+         * AGAT.Verify (line 1587) checks Verify^Sp(m||r, sigma_A) and
+         * Verify^Sm(m||r, sigma'_B) without checking sigma'_B.Pk_Sm == Pk_A,
+         * accepting foreign guest B's signature with Open^Sm != Open^Sp.
          * ----------------------------------------------------------------- */
-        /* Appendix F AGAT.Issue (line 1585): Host victim_sp issues high-privilege token (m_high, r, sigma_A, C_A) */
-        uint8_t m_high_r[64];
+        uint8_t m_high_r[97];
         memcpy(m_high_r, "POLICY:ALL_LABS_EXPIRY_2027_HIGH", 32);
-        csprng_bytes(&rng, m_high_r + 32, 32);
+        memcpy(m_high_r + 32, pk_hon_bytes, 33); /* include intended guest key in m */
+        csprng_bytes(&rng, m_high_r + 65, 32);   /* fresh nonce r */
         orig_sponsor_sig_t agat_sigma_A;
         orig_gs_sign_unprefixed(&orig_gpk, orig_certs, N_BENCH_DEFAULT, victim_sp,
-                                orig_sp[victim_sp].u_sk, m_high_r, 64, &agat_sigma_A, &rng);
+                                orig_sp[victim_sp].u_sk, m_high_r, sizeof(m_high_r), &agat_sigma_A, &rng);
 
-        /* Foreign guest G_B (enrolled by foreign_sp with low privilege) grafts its own sigma'_B onto (m_high || r) */
         fq_t sk_guest_B = csprng_fq_nonzero(&rng);
         ec_aff_t Pk_guest_B = ec_mul(sk_guest_B, SECP256K1_G);
         uint8_t pkb_bytes[33];
@@ -1579,33 +1403,22 @@ int main(void) {
         orig_gs_sign_unprefixed(&orig_gpk, orig_certs, N_BENCH_DEFAULT, foreign_sp,
                                 orig_sp[foreign_sp].u_sk, pkb_bytes, 33, &join_sig_B, &rng);
         orig_sm_sig_t grafted_sm_B;
-        orig_sm_sign(&join_sig_B, Pk_guest_B, sk_guest_B, m_high_r, 64, false, &grafted_sm_B, &rng);
+        orig_sm_sign(&join_sig_B, Pk_guest_B, sk_guest_B, m_high_r, sizeof(m_high_r), false, &grafted_sm_B, &rng);
 
-        /* Appendix F AGAT.Verify (line 1587): checks Verify^Sp(m||r, sigma_A) && Verify^Sm(m||r, sigma'_B) */
-        bool agat_sp_ok = orig_gs_verify_unprefixed(&orig_gpk, m_high_r, 64, &agat_sigma_A);
-        bool agat_sm_ok = orig_sm_verify(&orig_gpk, m_high_r, 64, false, &grafted_sm_B);
+        bool agat_sp_ok = orig_gs_verify_unprefixed(&orig_gpk, m_high_r, sizeof(m_high_r), &agat_sigma_A);
+        bool agat_sm_ok = orig_sm_verify(&orig_gpk, m_high_r, sizeof(m_high_r), false, &grafted_sm_B);
         if (agat_sp_ok && agat_sm_ok) {
             atk3a_orig_policy_graft++;
             int open_sp = orig_gs_open(&orig_gpk, &orig_msk, &agat_sigma_A);
             int open_sm = orig_gs_open(&orig_gpk, &orig_msk, &grafted_sm_B.sigma_sp);
-            if (open_sp != open_sm) atk3a_orig_split_open++; /* Shatters line 1589 equality! */
+            if (open_sp != open_sm) atk3a_orig_split_open++;
         }
 
-        /* ATK-3b: Replaying 1 valid AGAT token QUOTA_K times in Appendix F AGAT.Verify (no (w',r') dedup) */
-        int orig_ntoken_counter = 0;
-        for (int rep = 0; rep < QUOTA_K; rep++) {
-            orig_sm_sig_t rep_sm;
-            orig_sm_sign(&orig_join_sig, Pk_hon_sm, sk_hon_sm, m_high_r, 64, false, &rep_sm, &rng);
-            if (orig_gs_verify_unprefixed(&orig_gpk, m_high_r, 64, &agat_sigma_A) &&
-                orig_sm_verify(&orig_gpk, m_high_r, 64, false, &rep_sm) &&
-                orig_ntoken_counter < QUOTA_K) {
-                orig_ntoken_counter++;
-            }
-        }
-        /* Honest 2nd guest of victim_sp is now rejected because NToken[w_h] == QUOTA_K! */
-        if (orig_ntoken_counter == QUOTA_K) atk3b_orig_quota_burn_dos++;
-
-        /* ATK-3c: Official schnorr_zkp.py omits message from challenge hash -> 100% cross-message replay */
+        /* -----------------------------------------------------------------
+         * CONFIRMED 3 (ATK-3c): schnorr_zkp.py Message-Omitted Fiat-Shamir Hash
+         * Reproduces schnorr_zkp.py lines 40 & 50 (omitting m from challenge c):
+         * a proof generated on msg_req1 verifies unchanged on distinct msg_req2.
+         * ----------------------------------------------------------------- */
         uint8_t msg_req1[17] = "PRINTER_REQ_0001";
         uint8_t msg_req2[17] = "DOOR_UNLOCK_9999";
         orig_sm_sig_t repo_zkp_sig;
@@ -1614,17 +1427,7 @@ int main(void) {
             atk3c_repo_msg_replay++;
         }
 
-        /* ATK-3d: Official onboarding_phase.py:122-125 grants PASS_GRANTED on BBS verify alone
-         * without checking ZKP validity or enforcing NToken[w] <= QUOTA_K */
-        int repo_granted = 0;
-        for (int over = 0; over < QUOTA_K + 3; over++) {
-            if (orig_gs_verify_unprefixed(&orig_gpk, m_high_r, 64, &agat_sigma_A)) {
-                repo_granted++;
-            }
-        }
-        if (repo_granted > QUOTA_K) atk3d_repo_over_k_bypass++;
-
-        /* --- Test SF-kAGAT against ALL of ATK-3a, ATK-3b, ATK-3c, ATK-3d --- */
+        /* --- Evaluate Candidate SF-kAGAT Completeness, Grafting, Replay & Quota --- */
         sf_verifier_state_t vst;
         memset(&vst, 0, sizeof(vst));
         uint8_t policy_high[33] = "POLICY:ALL_LABS_EXPIRY_2027_HIGH";
@@ -1635,7 +1438,6 @@ int main(void) {
         sf_agat_show(&sf_pp, &sf_tok0, sk_hon_sm, sf_r_sm, msg_req1, 16, &sf_show0, &rng);
         bool ver0 = iss_ok && sf_agat_verify(&sf_pp, &vst, msg_req1, 16, &sf_show0);
 
-        /* Second valid request from same guest with fresh request message links via I_guest & doesn't burn slot 1 */
         uint8_t msg_req1b[17] = "PRINTER_REQ_0002";
         sf_agat_show_tok_t sf_show0b;
         sf_agat_show(&sf_pp, &sf_tok0, sk_hon_sm, sf_r_sm, msg_req1b, 16, &sf_show0b, &rng);
@@ -1643,7 +1445,7 @@ int main(void) {
         if (ver0 && ver0b) sf_honest_complete++;
         if (ec_aff_eq(sf_show0.I_guest, sf_show0b.I_guest)) sf_guest_same_link++;
 
-        /* SF-kAGAT vs ATK-3a: Foreign guest B attempts to graft its key/proof onto sf_tok0 */
+        /* Candidate SF-kAGAT vs ATK-3a: Foreign guest B attempts to graft its key/proof onto sf_tok0 */
         fq_t sf_r_B = csprng_fq_nonzero(&rng);
         ec_aff_t sf_Pk_B = ec_add_aff(ec_mul(sk_guest_B, SECP256K1_G), ec_mul(sf_r_B, sf_pp.H_ped));
         sf_agat_issue_tok_t grafted_tok = sf_tok0;
@@ -1655,11 +1457,10 @@ int main(void) {
             atk3a_sf_split_open++;
         }
 
-        /* SF-kAGAT vs ATK-3b: Replay exact sf_show0 QUOTA_K times -> rejected by request dedup, 0 extra slots burned! */
+        /* Candidate SF-kAGAT replay deduplication: replaying captured sf_show0 does not burn extra slots */
         for (int rep = 0; rep < QUOTA_K; rep++) {
             (void)sf_agat_verify(&sf_pp, &vst, msg_req1, 16, &sf_show0);
         }
-        /* Confirm honest 2nd guest of victim_sp on slot 1 still succeeds! */
         sf_ped_pok_t sf_pok_B;
         sf_join_pok_prove(&sf_pp, sf_Pk_B, sk_guest_B, sf_r_B, &sf_pok_B, &rng);
         sf_agat_issue_tok_t sf_tok1;
@@ -1668,16 +1469,15 @@ int main(void) {
         sf_agat_show_tok_t sf_show1;
         sf_agat_show(&sf_pp, &sf_tok1, sk_guest_B, sf_r_B, msg_req2, 16, &sf_show1, &rng);
         if (!(iss1_ok && sf_agat_verify(&sf_pp, &vst, msg_req2, 16, &sf_show1))) {
-            atk3b_sf_quota_burn_dos++;
+            sf_replay_burned_slot++;
         }
 
-        /* SF-kAGAT vs ATK-3c: Replay sf_show0 proof against a different request msg_req2 */
+        /* Candidate SF-kAGAT vs ATK-3c: Replay sf_show0 proof against distinct request msg_req2 */
         if (sf_agat_verify(&sf_pp, &vst, msg_req2, 16, &sf_show0)) {
             atk3c_sf_msg_replay++;
         }
 
-        /* SF-kAGAT vs ATK-3d: Colluding host + guest attempt to issue (QUOTA_K + 1)-th distinct token
-         * either via out-of-range slot_s = QUOTA_K or by reusing slot_s = 0 with a fresh guest/nonce */
+        /* Candidate SF-kAGAT >k host token quota enforcement (slot reuse or out-of-range slot_s = QUOTA_K) */
         fq_t sk_extra = csprng_fq_nonzero(&rng), r_extra = csprng_fq_nonzero(&rng);
         ec_aff_t Pk_extra = ec_add_aff(ec_mul(sk_extra, SECP256K1_G), ec_mul(r_extra, sf_pp.H_ped));
         sf_ped_pok_t pok_extra;
@@ -1692,59 +1492,27 @@ int main(void) {
         bool oob_iss = sf_agat_issue(&sf_pp, victim_sp, sf_host_usk[victim_sp],
                                      20261208U, QUOTA_K, Pk_extra, &pok_extra, policy_high, &tok_oob, &rng);
         if ((reuse_iss && sf_agat_verify(&sf_pp, &vst, msg_extra, 16, &show_reuse0)) || oob_iss) {
-            atk3d_sf_over_k_bypass++;
+            sf_over_k_accepted++;
         }
 
-        /* -----------------------------------------------------------------
-         * ATK-4: Concrete Deterministic Commitment (r = 0) & Semi-Honest
-         *        Verifier Host De-Anonymization (Exp^{SmPriv-b} & Exp^{Anon-b})
-         * ----------------------------------------------------------------- */
-        /* ATK-4a: Section IV.C line 743 sets r = 0 in C.Com(sk) = g^{sk} h^0 (0 hiding randomness):
-         * In distinguishing challenge sk_b in {sk_0, sk_1}, observer tests Pk_Sm == sk_0 * G -> 100% win!
-         * In SF-SPGS, Pk_Sm = sk_b * G + r_Sm * H_ped with uniform r_Sm -> observer guess = coin flip! */
+        /* Candidate SF-SPGS / SF-kAGAT hiding sanity checks (x-coordinate parity bit vs challenge bit) */
         int b_bit = (int)(t & 1);
         fq_t sk_c0 = csprng_fq_nonzero(&rng), sk_c1 = csprng_fq_nonzero(&rng);
         fq_t sk_cb = b_bit ? sk_c1 : sk_c0;
-        ec_aff_t orig_com_b = ec_mul(sk_cb, SECP256K1_G); /* r = 0 */
-        int guess_4a_orig = ec_aff_eq(orig_com_b, ec_mul(sk_c1, SECP256K1_G)) ? 1 : 0;
-        if (guess_4a_orig == b_bit) atk4a_orig_det_com_test++;
-
         fq_t r_blind = csprng_fq_nonzero(&rng);
         ec_aff_t sf_com_b = ec_add_aff(ec_mul(sk_cb, SECP256K1_G), ec_mul(r_blind, sf_pp.H_ped));
-        int guess_4a_sf = (sf_com_b.x.v[0] & 1ULL) ? 1 : 0;
-        if (guess_4a_sf == b_bit) atk4a_sf_det_com_test++;
+        if (((int)(sf_com_b.x.v[0] & 1ULL)) == b_bit) sf_pedersen_parity_hits++;
 
-        /* ATK-4b: Theorem V.1 claims IND-CPA of E(Pub_V, w_h || r) hides host from semi-honest Verifier V,
-         * even though V holds Priv_V! In setup_phase.py:23 w_i = H(str(i)), and in Exp^{Anon-b} under
-         * (b_n - 1) peer corruptions V maps w_h -> exact host index 100% (1000/1000).
-         * In SF-kAGAT, V receives only T_host = u_b * H_slot(ep, s) (DDH pseudorandom, no Priv_V)! */
-        int h0 = victim_sp, h1 = foreign_sp;
-        int hb = b_bit ? h1 : h0;
-        /* Official setup_phase.py:23 deterministic pseudonym w_i = SHA256(str(i)) decrypted by V */
-        uint8_t idx_str[8];
-        int slen = snprintf((char *)idx_str, sizeof(idx_str), "%d", hb);
-        sha256_ctx_t wh; sha256_init(&wh);
-        sha256_update(&wh, idx_str, (size_t)slen);
-        fq_t w_decrypted_by_V = sha256_to_fq(&wh);
-
-        uint8_t idx_h1[8];
-        int slen1 = snprintf((char *)idx_h1, sizeof(idx_h1), "%d", h1);
-        sha256_ctx_t wh1; sha256_init(&wh1);
-        sha256_update(&wh1, idx_h1, (size_t)slen1);
-        fq_t w_expected_h1 = sha256_to_fq(&wh1);
-        int guess_4b_orig = u256_eq(w_decrypted_by_V, w_expected_h1) ? 1 : 0;
-        if (guess_4b_orig == b_bit) atk4b_orig_verif_deanon++;
-
+        int hb = b_bit ? foreign_sp : victim_sp;
         ec_aff_t B_chal = hash_to_curve("SF-KAGAT-HOST-QUOTA", 20261208U + (uint32_t)t, 0);
         ec_aff_t T_chal = ec_mul(sf_host_usk[hb], B_chal);
-        int guess_4b_sf = (T_chal.x.v[0] & 1ULL) ? 1 : 0;
-        if (guess_4b_sf == b_bit) atk4b_sf_verif_deanon++;
+        if (((int)(T_chal.x.v[0] & 1ULL)) == b_bit) sf_qtag_parity_hits++;
     }
 
-    double adv_4a_sf = ((double)atk4a_sf_det_com_test / TRIALS) - 0.5;
-    if (adv_4a_sf < 0) adv_4a_sf = -adv_4a_sf;
-    double adv_4b_sf = ((double)atk4b_sf_verif_deanon / TRIALS) - 0.5;
-    if (adv_4b_sf < 0) adv_4b_sf = -adv_4b_sf;
+    double adv_pedersen_sf = ((double)sf_pedersen_parity_hits / TRIALS) - 0.5;
+    if (adv_pedersen_sf < 0) adv_pedersen_sf = -adv_pedersen_sf;
+    double adv_qtag_sf = ((double)sf_qtag_parity_hits / TRIALS) - 0.5;
+    if (adv_qtag_sf < 0) adv_qtag_sf = -adv_qtag_sf;
 
     /* ---------------------------------------------------------------------
      * Same-Machine C11 Latency & Size Benchmarks Across N in {16, 32, 64, 100}
@@ -1816,81 +1584,74 @@ int main(void) {
         bytes_host_tok[r_idx] = 236 + 64 * N;
     }
 
-    printf("=== SF-SPGS / SF-kAGAT Empirical Falsification & Benchmark Summary (AMD Ryzen TR 7960X) ===\n");
-    printf("ATK-1a Sp->Sm Zero-Sponsor Framing : Orig %4d/%d | SF-SPGS %4d/%d\n",
+    printf("=== Local C11 secp256k1 Structural Simulation & SF-SPGS Benchmark Summary ===\n");
+    printf("[CONFIRMED] ATK-1a Sp->Sm Cross-Layer Framing : SimOrig %4d/%d | SF-SPGS %4d/%d\n",
            atk1a_orig_sp_to_sm_frame, TRIALS, atk1a_sf_sp_to_sm_frame, TRIALS);
-    printf("ATK-1b Sm->Sp L1 Escalation (0 qry): Orig %4d/%d | SF-SPGS %4d/%d\n",
-           atk1b_orig_sm_to_sp_escal, TRIALS, atk1b_sf_sm_to_sp_escal, TRIALS);
-    printf("ATK-1c Cmd-String Join^Sm Escal.   : Orig %4d/%d | SF-SPGS %4d/%d\n",
-           atk1c_orig_cmd_join_escal, TRIALS, atk1c_sf_cmd_join_escal, TRIALS);
-    printf("ATK-2a CorrM() Honest-Sponsor Frame: Orig %4d/%d | SF-SPGS %4d/%d\n",
-           atk2a_orig_corrm_frame, TRIALS, atk2a_sf_corrm_frame, TRIALS);
-    printf("ATK-2b CorrM() Untraceable Open=bot: Orig %4d/%d | SF-SPGS %4d/%d\n",
-           atk2b_orig_corrm_untrace, TRIALS, atk2b_sf_corrm_untrace, TRIALS);
-    printf("ATK-3a k-AGAT Cross-Guest Grafting : Orig %4d/%d (SplitOpen %4d/%d) | SF-kAGAT %4d/%d (Split %4d/%d)\n",
+    printf("[CONFIRMED] ATK-3a Appendix F Token Grafting  : SimOrig %4d/%d (SplitOpen %4d/%d) | SF-kAGAT %4d/%d (Split %4d/%d)\n",
            atk3a_orig_policy_graft, TRIALS, atk3a_orig_split_open, TRIALS, atk3a_sf_policy_graft, TRIALS, atk3a_sf_split_open, TRIALS);
-    printf("ATK-3b 1-Token Quota-Burn DoS (k=5): Orig %4d/%d | SF-kAGAT %4d/%d\n",
-           atk3b_orig_quota_burn_dos, TRIALS, atk3b_sf_quota_burn_dos, TRIALS);
-    printf("ATK-3c Repo Zero-Msg ZKP Replay    : Orig %4d/%d | SF-kAGAT %4d/%d\n",
+    printf("[CONFIRMED] ATK-3c schnorr_zkp.py Msg-Omitted : SimRepo %4d/%d | SF-kAGAT %4d/%d\n",
            atk3c_repo_msg_replay, TRIALS, atk3c_sf_msg_replay, TRIALS);
-    printf("ATK-3d Repo >k Rate-Limit Bypass   : Orig %4d/%d | SF-kAGAT %4d/%d\n",
-           atk3d_repo_over_k_bypass, TRIALS, atk3d_sf_over_k_bypass, TRIALS);
-    printf("ATK-4a r=0 Commitment Hiding Break : Orig %4d/%d (Adv=0.500) | SF-SPGS %4d/%d (Adv=%.4f)\n",
-           atk4a_orig_det_com_test, TRIALS, atk4a_sf_det_com_test, TRIALS, adv_4a_sf);
-    printf("ATK-4b Semi-Honest V Host Deanon.  : Orig %4d/%d (Adv=0.500) | SF-kAGAT %4d/%d (Adv=%.4f)\n",
-           atk4b_orig_verif_deanon, TRIALS, atk4b_sf_verif_deanon, TRIALS, adv_4b_sf);
-    printf("SF-kAGAT Honest Completion & Link  : %4d/%d complete | %4d/%d guest link\n",
-           sf_honest_complete, TRIALS, sf_guest_same_link, TRIALS);
+    printf("[DIAG] 1b Join^Sm Cert Accepted as L1 on Pk_Sm: SimOrig %4d/%d | SF-SPGS %4d/%d\n",
+           diag1b_orig_pk_l1_reuse, TRIALS, diag1b_sf_pk_l1_reuse, TRIALS);
+    printf("[DIAG] 1c SF-SPGS Unverified Join^Sm Accepted : %4d/%d\n", diag1c_sf_unauth_join_ok, TRIALS);
+    printf("[DIAG] 2a Server-Retained gsk[i] vs x_op-Only : RetainedKey %4d/%d | SF-SPGS %4d/%d\n",
+           diag2a_retained_key_frame, TRIALS, diag2a_sf_corrm_frame, TRIALS);
+    printf("[SF-kAGAT] Honest Complete / Link / Dedup / >k: %4d/%d ok | %4d/%d link | %4d/%d extra-slot | %4d/%d >k\n",
+           sf_honest_complete, TRIALS, sf_guest_same_link, TRIALS, sf_replay_burned_slot, TRIALS, sf_over_k_accepted, TRIALS);
+    printf("[SF-kAGAT] Parity Sanity (Pedersen / QuotaTag): %4d/%d (|Adv|=%.4f) | %4d/%d (|Adv|=%.4f)\n",
+           sf_pedersen_parity_hits, TRIALS, adv_pedersen_sf, sf_qtag_parity_hits, TRIALS, adv_qtag_sf);
     for (int i = 0; i < 4; i++) {
-        printf("Bench N=%3d: Issue=%.3f ms | Show=%.3f ms (%d B) | Verify=%.3f ms | Open=%.3f ms | Tok=%d B\n",
+        printf("Bench N=%3d: Issue=%.3f ms | Show=%.3f ms (%d B) | Verify=%.3f ms | Open=%.3f ms | IssueTok=%d B\n",
                ring_sizes[i], ms_host_issue[i], ms_guest_show[i], bytes_guest_show,
                ms_verif_check[i], ms_ta_open[i], bytes_host_tok[i]);
     }
 
-    /* Write machine-tagged JSON report */
     FILE *fp = fopen("benchmark_results.json", "wb");
     if (!fp) return 1;
     fprintf(fp, "{\n");
     fprintf(fp, "  \"platform\": \"Windows 11 x86-64\",\n");
     fprintf(fp, "  \"cpu\": \"AMD Ryzen Threadripper 7960X 24C/48T\",\n");
     fprintf(fp, "  \"compiler\": \"Clang 22.1.0 -O3 -std=c11 -Wall -Wextra -Werror\",\n");
-    fprintf(fp, "  \"curve\": \"secp256k1 (256-bit prime field F_p, prime order q)\",\n");
+    fprintf(fp, "  \"curve\": \"secp256k1 (256-bit prime field F_p, prime order q; local C11 structural substitute for pairing-based BBS04)\",\n");
     fprintf(fp, "  \"trials\": %d,\n", TRIALS);
+    fprintf(fp, "  \"trial_hosts_N\": %d,\n", N_BENCH_DEFAULT);
     fprintf(fp, "  \"quota_k\": %d,\n", QUOTA_K);
-    fprintf(fp, "  \"attacks\": {\n");
-    fprintf(fp, "    \"atk1a_sp_to_sm_frame\": {\"orig\": %d, \"sf_spgs\": %d},\n",
+    fprintf(fp, "  \"confirmed_simulations\": {\n");
+    fprintf(fp, "    \"atk1a_sp_to_sm_frame\": {\"sim_orig\": %d, \"sf_spgs\": %d},\n",
             atk1a_orig_sp_to_sm_frame, atk1a_sf_sp_to_sm_frame);
-    fprintf(fp, "    \"atk1b_sm_to_sp_escal\": {\"orig\": %d, \"sf_spgs\": %d},\n",
-            atk1b_orig_sm_to_sp_escal, atk1b_sf_sm_to_sp_escal);
-    fprintf(fp, "    \"atk1c_cmd_join_escal\": {\"orig\": %d, \"sf_spgs\": %d},\n",
-            atk1c_orig_cmd_join_escal, atk1c_sf_cmd_join_escal);
-    fprintf(fp, "    \"atk2a_corrm_frame\": {\"orig\": %d, \"sf_spgs\": %d},\n",
-            atk2a_orig_corrm_frame, atk2a_sf_corrm_frame);
-    fprintf(fp, "    \"atk2b_corrm_untraceable\": {\"orig\": %d, \"sf_spgs\": %d},\n",
-            atk2b_orig_corrm_untrace, atk2b_sf_corrm_untrace);
-    fprintf(fp, "    \"atk3a_policy_graft\": {\"orig\": %d, \"orig_split_open\": %d, \"sf_kagat\": %d},\n",
-            atk3a_orig_policy_graft, atk3a_orig_split_open, atk3a_sf_policy_graft);
-    fprintf(fp, "    \"atk3b_quota_burn_dos\": {\"orig\": %d, \"sf_kagat\": %d},\n",
-            atk3b_orig_quota_burn_dos, atk3b_sf_quota_burn_dos);
-    fprintf(fp, "    \"atk3c_repo_zero_msg_replay\": {\"orig\": %d, \"sf_kagat\": %d},\n",
+    fprintf(fp, "    \"atk3a_policy_graft\": {\"sim_orig\": %d, \"sim_orig_split_open\": %d, \"sf_kagat\": %d, \"sf_kagat_split_open\": %d},\n",
+            atk3a_orig_policy_graft, atk3a_orig_split_open, atk3a_sf_policy_graft, atk3a_sf_split_open);
+    fprintf(fp, "    \"atk3c_repo_msg_omitted_zkp\": {\"sim_repo\": %d, \"sf_kagat\": %d}\n",
             atk3c_repo_msg_replay, atk3c_sf_msg_replay);
-    fprintf(fp, "    \"atk3d_repo_over_k_bypass\": {\"orig\": %d, \"sf_kagat\": %d},\n",
-            atk3d_repo_over_k_bypass, atk3d_sf_over_k_bypass);
-    fprintf(fp, "    \"atk4a_det_commitment\": {\"orig_wins\": %d, \"sf_wins\": %d, \"sf_adv\": %.4f},\n",
-            atk4a_orig_det_com_test, atk4a_sf_det_com_test, adv_4a_sf);
-    fprintf(fp, "    \"atk4b_verifier_deanon\": {\"orig_wins\": %d, \"sf_wins\": %d, \"sf_adv\": %.4f}\n",
-            atk4b_orig_verif_deanon, atk4b_sf_verif_deanon, adv_4b_sf);
     fprintf(fp, "  },\n");
-    fprintf(fp, "  \"completeness\": {\"sf_honest_complete\": %d, \"sf_guest_same_link\": %d},\n",
-            sf_honest_complete, sf_guest_same_link);
+    fprintf(fp, "  \"narrowed_diagnostics\": {\n");
+    fprintf(fp, "    \"diag1b_pk_only_l1_verify\": {\"sim_orig\": %d, \"sf_spgs\": %d},\n",
+            diag1b_orig_pk_l1_reuse, diag1b_sf_pk_l1_reuse);
+    fprintf(fp, "    \"diag1c_sf_unauth_join_accepted\": %d,\n", diag1c_sf_unauth_join_ok);
+    fprintf(fp, "    \"diag2a_server_retained_key_vs_xop\": {\"retained_gsk\": %d, \"sf_spgs_xop_only\": %d}\n",
+            diag2a_retained_key_frame, diag2a_sf_corrm_frame);
+    fprintf(fp, "  },\n");
+    fprintf(fp, "  \"sf_properties\": {\n");
+    fprintf(fp, "    \"sf_honest_complete\": %d,\n", sf_honest_complete);
+    fprintf(fp, "    \"sf_guest_same_link\": %d,\n", sf_guest_same_link);
+    fprintf(fp, "    \"sf_replay_burned_extra_slot\": %d,\n", sf_replay_burned_slot);
+    fprintf(fp, "    \"sf_over_k_accepted\": %d,\n", sf_over_k_accepted);
+    fprintf(fp, "    \"sf_pedersen_parity_wins\": %d,\n", sf_pedersen_parity_hits);
+    fprintf(fp, "    \"sf_pedersen_parity_adv\": %.4f,\n", adv_pedersen_sf);
+    fprintf(fp, "    \"sf_qtag_parity_wins\": %d,\n", sf_qtag_parity_hits);
+    fprintf(fp, "    \"sf_qtag_parity_adv\": %.4f\n", adv_qtag_sf);
+    fprintf(fp, "  },\n");
     fprintf(fp, "  \"storage_bytes\": {\n");
-    fprintf(fp, "    \"orig_host_setup\": 672,\n");
-    fprintf(fp, "    \"orig_im_setup\": 14438,\n");
-    fprintf(fp, "    \"orig_guest_show\": 230,\n");
-    fprintf(fp, "    \"sf_host_secret_plus_opkey\": 65,\n");
-    fprintf(fp, "    \"sf_im_secret_key\": 32,\n");
-    fprintf(fp, "    \"sf_im_total_N100\": 3332,\n");
-    fprintf(fp, "    \"sf_guest_show_proof\": %d\n", bytes_guest_show);
+    fprintf(fp, "    \"orig_paper_host_setup_charm\": 672,\n");
+    fprintf(fp, "    \"orig_paper_server_setup_charm_N100\": 14438,\n");
+    fprintf(fp, "    \"orig_paper_host_token_json\": 1605,\n");
+    fprintf(fp, "    \"orig_paper_guest_show_charm\": 230,\n");
+    fprintf(fp, "    \"sf_host_secret_plus_opkey_raw\": 65,\n");
+    fprintf(fp, "    \"sf_opener_secret_key_raw\": 32,\n");
+    fprintf(fp, "    \"sf_registry_plus_opener_raw_N100\": 3332,\n");
+    fprintf(fp, "    \"sf_host_issue_tok_raw_N16\": %d,\n", bytes_host_tok[0]);
+    fprintf(fp, "    \"sf_host_issue_tok_raw_N100\": %d,\n", bytes_host_tok[3]);
+    fprintf(fp, "    \"sf_guest_show_proof_raw\": %d\n", bytes_guest_show);
     fprintf(fp, "  },\n");
     fprintf(fp, "  \"benchmarks\": [\n");
     for (int i = 0; i < 4; i++) {
